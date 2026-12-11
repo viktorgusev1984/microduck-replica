@@ -30,6 +30,14 @@ exec /usr/bin/python3 -I /usr/local/lib/microduck-wiimote/controller.py "$@"
 '''
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def write_file(path, content, permissions):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as staged:
@@ -70,11 +78,17 @@ class Controller:
         if not (self.root / APPLY_LINK).is_file():
             raise RuntimeError('controller boot application is not installed')
         pending = self.root / PENDING
+        pending.parent.mkdir(parents=True, exist_ok=True)
         if mode == self.mode():
             pending.unlink(missing_ok=True)
         else:
             write_file(pending, (mode + '\n').encode(), 0o644)
         (self.root / FAILED).unlink(missing_ok=True)
+        # A user can power-cycle the board as soon as Studio confirms the save.
+        # Sync the rename/unlink as well as a config directory created on first
+        # selection, before returning success through the web API.
+        sync_directory(pending.parent)
+        sync_directory(pending.parent.parent)
 
     def apply_pending(self):
         pending = self.root / PENDING

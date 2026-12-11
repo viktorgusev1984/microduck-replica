@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from controller import APPLY_LINK, Controller, FILES, UNIT
+from controller import APPLY_LINK, Controller, FILES, PENDING, UNIT, sync_directory
 import wiimote_gamepad
 
 
@@ -150,6 +150,23 @@ class ControllerTests(unittest.TestCase):
         self.control.schedule('original')
         self.assertIsNone(self.control.studio_status()['pending'])
         self.assertFalse(self.system.calls)
+
+    def test_schedule_flushes_first_save_and_cancellation_before_success(self):
+        self.control.install(Path(__file__).parent, offline=True)
+        pending = self.root / PENDING
+        self.assertFalse(pending.parent.exists())
+
+        flushed = []
+
+        def verify_sync(directory):
+            flushed.append((directory, pending.is_file()))
+            sync_directory(directory)
+
+        with patch('controller.sync_directory', side_effect=verify_sync):
+            self.control.schedule('wii')
+            self.control.schedule('original')
+        self.assertEqual(flushed, [(pending.parent, True), (pending.parent.parent, True),
+                                   (pending.parent, False), (pending.parent.parent, False)])
 
     def test_boot_applies_saved_mode_and_clears_the_request(self):
         self.control.install(Path(__file__).parent, offline=True)
