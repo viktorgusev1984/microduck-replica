@@ -39,7 +39,7 @@ In Studio, open **Gamepad → Controller type**, choose **Wii Remote** or
 pending choice separately. The new choice takes effect after a reboot, before
 the stock control services start. Select the active controller again to cancel
 a pending change. The picker requires both an updated Studio and the current
-optional adapter installation. Wii pairing is a separate step over SSH.
+optional adapter installation. After reboot, use Pair on the Gamepad page.
 
 To apply immediately through SSH, stop the control services as shown above.
 Disconnect other gamepads, then select Wii:
@@ -82,8 +82,11 @@ on installation. No controller identity or pairing keys are bundled.
 
 ## Pairing
 
-Pair over SSH; the Studio wizard has not been validated with the physical Wii
-device and virtual gamepad combination. Run `sudo bluetoothctl`, then:
+With Wii Remote active in Studio, open **Gamepad → Pair**. Press red SYNC under
+the battery cover, scan, and select your Wii Remote. When Bluetooth connects,
+check the virtual `Microduck Wii Remote` input on the Gamepad page.
+
+For manual pairing over SSH, run `sudo bluetoothctl`, then:
 
 ```text
 power on

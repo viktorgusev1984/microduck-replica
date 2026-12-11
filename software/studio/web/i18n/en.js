@@ -3229,5 +3229,11 @@ export default {
   "请选择有效的手柄类型。": "Select a valid controller type.",
   "请先登录。": "Sign in to Studio first.",
   "请求校验失败，请刷新页面再试。": "Request validation failed. Refresh the page and try again.",
-  "软件更新正在进行，请等待完成。": "Wait for the software update to finish."
+  "软件更新正在进行，请等待完成。": "Wait for the software update to finish.",
+  "配对 Wii Remote": "Pair Wii Remote",
+  "打开电池盖，按下红色 SYNC 键。指示灯闪烁后，开始搜索并选择找到的 Wii Remote。": "Open the battery cover and press the red SYNC button. When the lights flash, start scanning and select the Wii Remote you find.",
+  "还没找到 Wii Remote。请再次按 SYNC，然后重新搜索。": "No Wii Remote found. Press SYNC again and scan again.",
+  "Wii Remote 已通过蓝牙连接。请在手柄页检查 Microduck Wii Remote 的按键输入。": "Wii Remote is connected over Bluetooth. Check Microduck Wii Remote input on the Gamepad page.",
+  "请先搜索并选择列表中的 Wii Remote。": "Scan first and select a Wii Remote from the list.",
+  "配对结果不是选中的 Wii Remote。": "The paired device did not match the selected Wii Remote."
 };

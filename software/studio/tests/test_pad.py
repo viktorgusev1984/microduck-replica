@@ -356,6 +356,20 @@ class PadTestBase(unittest.TestCase):
 # ---------------- 搜索 ----------------
 
 class ScanTest(PadTestBase):
+    def test_wii_scan_exposes_only_remotes_and_requires_an_explicit_choice(self):
+        remote = "AA:BB:CC:00:11:33"
+        self.bt.found = [
+            {"mac": PRO, "name": "Pro Controller", "cls": 0x2508, "rssi": -50},
+            {"mac": remote, "name": "Nintendo RVL-CNT-01-TR", "rssi": -60},
+            {"mac": "AA:BB:CC:00:11:22", "name": "Microduck Wii Remote", "rssi": -34},
+        ]
+        self.ops.handle({"op": "scan", "controller": "wii", "seconds": 0.1})
+        w = self.wait_wiz("waiting")
+        self.assertEqual([(d["mac"], d["kind"]) for d in w["devices"]], [(remote, "wii")])
+        for choice in (None, PRO):
+            with self.assertRaises(P.Refused):
+                self.ops.handle({"op": "pair", "mac": choice})
+
     def test_scan_lists_pads_first_and_merges_two_faces(self):
         self.bt.found = [
             {"mac": "AA:BB:CC:00:11:22", "name": "Galaxy Buds", "icon": "audio-headset", "rssi": -70},
@@ -446,6 +460,23 @@ class ScanTest(PadTestBase):
 class PairTest(PadTestBase):
     def paired_result(self, mac=PRO, name="Pro Controller", trusted=True, connected=True):
         return {"outcome": "paired", "pad": {"mac": mac, "name": name, "paired": True, "trusted": trusted, "connected": connected}}
+
+    def test_wii_pair_uses_stock_bluetooth_path_without_comparing_virtual_mac(self):
+        remote = "AA:BB:CC:00:11:33"
+        name = "Nintendo RVL-CNT-01"
+        self.bt.found = [{"mac": remote, "name": name, "rssi": -48}]
+        self.watch()
+        self.tap.attach({**PRO_DEV, "name": "Microduck Wii Remote", "unique": ""})
+        self.ops.handle({"op": "scan", "controller": "wii", "seconds": 0.1})
+        self.wait_wiz("waiting")
+        self.cfg.pair_result = self.paired_result(mac=remote, name=name)
+        self.ops.handle({"op": "pair", "mac": remote})
+        w = self.wait_wiz("done")
+        self.assertEqual(w["result_name"], name)
+        self.assertIn(("pad.pair", {"timeout_seconds": 1, "mac": remote}), self.cfg.calls)
+        self.assertEqual(self.steps()["connect"], "ok")
+        self.assertEqual(self.steps()["padd"], "skip")
+        self.assertEqual(self.steps()["keys"], "skip")
 
     def test_pair_from_list_via_configd_then_padd_then_keys(self):
         self.bt.found = [{"mac": PRO, "name": "Pro Controller", "cls": 0x2508, "rssi": -50}]

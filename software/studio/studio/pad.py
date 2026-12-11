@@ -165,6 +165,11 @@ def explain(code, raw=None):
 
 # ---------------- 认手柄：跟 configd 同一套规则（configd/src/pad.rs:121-163） ----------------
 
+def is_wii_remote(name):
+    return (name or '').strip().casefold() in {
+        'nintendo rvl-cnt-01', 'nintendo rvl-cnt-01-tr', 'nintendo wii remote'}
+
+
 def gamepad_evidence(name, icon=None, cls=None, appearance=None):
     """"classified"（图标 / 设备类别 / 外观说是手柄）、"name"（只有名字像）、None（不像）。"""
     if icon == "input-gaming":
@@ -175,7 +180,7 @@ def gamepad_evidence(name, icon=None, cls=None, appearance=None):
     if appearance == 0x03C4:
         return "classified"
     lower = (name or "").lower()
-    if any(k in lower for k in ("controller", "gamepad", "joystick", "dualsense", "dualshock")):
+    if is_wii_remote(name) or any(k in lower for k in ("controller", "gamepad", "joystick", "dualsense", "dualshock")):
         return "name"
     return None
 
@@ -187,7 +192,9 @@ def same_pad(a, b):
 
 
 def pad_kind(name, vendor=None):
-    """xbox / ps / switch / generic：决定页面画哪种外形、键名写什么。"""
+    """Controller kind for discovery labels and the live gamepad diagram."""
+    if is_wii_remote(name):
+        return "wii"
     n = (name or "").lower()
     if vendor == 0x045E or "xbox" in n:
         return "xbox"
@@ -198,7 +205,7 @@ def pad_kind(name, vendor=None):
     return "generic"
 
 
-KIND_LABEL = {"xbox": "Xbox", "ps": "PlayStation", "switch": "Switch Pro 类", "generic": ""}
+KIND_LABEL = {"xbox": "Xbox", "ps": "PlayStation", "switch": "Switch Pro 类", "wii": "Wii Remote", "generic": ""}
 ICON_CN = {"audio-headset": "耳机", "audio-headphones": "耳机", "audio-card": "音箱", "phone": "手机", "computer": "电脑",
            "input-keyboard": "键盘", "input-mouse": "鼠标", "input-tablet": "手写板", "video-display": "电视"}
 
@@ -529,7 +536,10 @@ class PadOps(DriveMixin):
                 raise Refused("搜索时间要是数字（秒）") from None
             if not math.isfinite(secs):
                 raise Refused("搜索时间要是数字（秒）")
-            return self._start_job("scan", self._job_scan, secs)
+            pairing_type = args.get("controller")
+            if pairing_type not in (None, "wii"):
+                raise Refused("请选择有效的手柄类型。")
+            return self._start_job("scan", self._job_scan, secs, pairing_type=pairing_type)
         if op == "pair":
             mac = args.get("mac")
             if mac is not None and not MAC_RE.match(str(mac)):
@@ -1155,7 +1165,7 @@ class PadOps(DriveMixin):
             return None
         return max(1, int(self._configd_until - now))
 
-    def _start_job(self, kind, fn, arg):
+    def _start_job(self, kind, fn, arg, *, pairing_type=None):
         now = self.clock()
         with self._lk:
             if self._job_alive():
@@ -1170,12 +1180,22 @@ class PadOps(DriveMixin):
             if self._posture() in DRIVING or (isinstance(bus, dict) and bus.get("policy_enabled") is True):
                 msg, fix = FAILS["driving"]
                 raise Refused(f"{msg}：{fix}")
+            devices = []
+            if kind == "pair" and self.wiz.get("pairing_type") == "wii":
+                pairing_type = "wii"
+                devices = self.wiz.get("devices") or []
+                if not any(d["mac"] == arg[0] and d["kind"] == "wii" for d in devices):
+                    raise Refused("请先搜索并选择列表中的 Wii Remote。")
             self._job_id += 1
             jid = self._job_id
             self._cancel = threading.Event()
             keep = kind == "pair" and self.wiz.get("phase") == "pick"
             if not keep:
                 self.wiz = _idle_wizard()
+                if devices:
+                    self.wiz["devices"] = devices
+            if pairing_type is not None:
+                self.wiz["pairing_type"] = pairing_type
             self.wiz.update(state="running", started=self.clock(), error=None, retry=None,
                             elapsed_s=None, result_name=None)
             t = threading.Thread(target=self._run_job, args=(jid, fn, arg), name=f"pad-{kind}", daemon=True)
@@ -1259,6 +1279,7 @@ class PadOps(DriveMixin):
         self._step(jid, "scan", "doing", f"最多 {seconds:g} 秒")
         self.log.info(f"开始搜索手柄（{seconds:g} 秒）", cat="手柄")
         devices = []
+        wii = self.wiz.get("pairing_type") == "wii"
         try:
             try:
                 bt.scan_start()
@@ -1268,7 +1289,7 @@ class PadOps(DriveMixin):
             started = self.clock()
             try:
                 while self.clock() - started < seconds:
-                    devices = self._device_list(bt.devices(), started)
+                    devices = self._device_list(bt.devices(), started, wii=wii)
                     with self._lk:
                         if jid == self._job_id:
                             self.wiz["devices"] = devices
@@ -1276,7 +1297,7 @@ class PadOps(DriveMixin):
                             self._step(jid, "scan", "doing", f"还剩 {max(0, seconds - (self.clock() - started)):.0f} 秒 · 看到 {len(devices)} 个设备，{n} 个像手柄")
                     if self._sleep(self.w["scan_tick"]):
                         break
-                devices = self._device_list(bt.devices(), started)
+                devices = self._device_list(bt.devices(), started, wii=wii)
             finally:
                 try:
                     bt.scan_stop()
@@ -1310,9 +1331,9 @@ class PadOps(DriveMixin):
                                  "好几个在配对状态：点你要的那个" if len(fresh) > 1 else None)
             if not pads:
                 self.wiz["error"] = explain("not_found_pad" if devices else "not_found")
-                self.wiz["retry"] = {"op": "scan", "seconds": seconds}
+                self.wiz["retry"] = {"op": "scan", "seconds": seconds, **({"controller": "wii"} if wii else {})}
 
-    def _device_list(self, raw_devices, since):
+    def _device_list(self, raw_devices, since, *, wii=False):
         """bluetoothctl 的设备 → 页面的列表：只要这次搜索真看到的（有信号），手柄在前，同一个手柄的两张脸合并。"""
         out = []
         for d in raw_devices or []:
@@ -1320,6 +1341,8 @@ class PadOps(DriveMixin):
             if not d.get("connected") and (seen is None or seen < since - 0.5):
                 continue
             name = d.get("name") or d.get("alias")
+            if wii and not is_wii_remote(name):
+                continue
             ev = gamepad_evidence(name, d.get("icon"), d.get("cls"), d.get("appearance"))
             kind = pad_kind(name)
             out.append({"mac": d.get("mac"), "name": name, "rssi": d.get("rssi"), "pad": ev is not None, "evidence": ev,
@@ -1671,6 +1694,10 @@ class PadOps(DriveMixin):
         mac = (pad.get("mac") or "").upper()
         name = pad.get("name") or mac
         with self._lk:
+            wii = self.wiz.get("pairing_type") == "wii"
+            if wii and (not mac or mac != self.wiz.get("mac")):
+                self._fail(jid, "pair", "other", "配对结果不是选中的 Wii Remote。")
+                return
             self.wiz.update(mac=mac or self.wiz.get("mac"), result_name=name)
         self._step(jid, "pair", "ok", name)
         if pad.get("trusted") is False:
@@ -1707,7 +1734,7 @@ class PadOps(DriveMixin):
                 if not self._mine(jid):
                     self._fail(jid, None, "cancelled")
                     return False
-                if self.tap_state == "attached" and not self._pair_input_matches(mac):
+                if not wii and self.tap_state == "attached" and not self._pair_input_matches(mac):
                     self._fail(jid, "padd", "wrong_input")
                     return False
                 drv = (self._status or {}).get("driver") if isinstance(self._status, dict) else None
@@ -1734,7 +1761,7 @@ class PadOps(DriveMixin):
         # 连接：configd 回 paired 时可能还没连上（「bonded; it will connect on its own」，robotctl main.rs:4238-4247）
         self._step(jid, "connect", "doing", "等它连上…")
         with self._lk:
-            connected = bool(pad.get("connected")) or self._pair_input_matches(mac)
+            connected = bool(pad.get("connected")) or (not wii and self._pair_input_matches(mac))
         end = self.clock() + self.w["connect"]
         while not connected and self.clock() < end:
             if self._sleep(self.w["status_job"]):
@@ -1742,11 +1769,16 @@ class PadOps(DriveMixin):
                 return
             self._poll_status()
             with self._lk:
-                connected = bool((self._pad_in_status(mac) or {}).get("connected")) or self._pair_input_matches(mac)
+                connected = bool((self._pad_in_status(mac) or {}).get("connected")) or (not wii and self._pair_input_matches(mac))
+            if wii and not connected and self.bt is not None:
+                try:
+                    connected = bool((self.bt.info(mac) or {}).get("connected"))
+                except BtError:
+                    pass
             if not connected and not reconnect(end):
                 return
             with self._lk:
-                connected = connected or self._pair_input_matches(mac)
+                connected = connected or (not wii and self._pair_input_matches(mac))
             if not self._mine(jid):
                 self._fail(jid, "connect", "cancelled")
                 return
@@ -1761,6 +1793,16 @@ class PadOps(DriveMixin):
         if padd_wait["since"] is not None:
             self._step(jid, "connect", "doing", resume["connect"])     # 连上了：说明改回去，等 padd 挪到下一步
         self._step(jid, "connect", "ok")
+        if wii:
+            # The adapter's virtual gamepad has no physical Bluetooth MAC.
+            # Finish the Bluetooth wizard without claiming the input was tested.
+            self._step(jid, "padd", "skip")
+            self._step(jid, "keys", "skip")
+            with self._lk:
+                if self._mine(jid):
+                    self.wiz.update(state="done", error=None, retry=None,
+                                    elapsed_s=self.clock() - self.wiz["started"])
+            return
         # padd：configd 说 padd active，旁路也看到它打开了一个手柄，才算认到
         self._step(jid, "padd", "doing", "等 padd 打开它…")
         with self._lk:

@@ -557,7 +557,7 @@ function bars(rssi) {
   return html`<span class="pd-bars" title=${tr`信号 ${rssi} dBm`}>${[1, 2, 3].map((i) => html`<i class=${i <= n ? 'pd-on' : ''} style=${{ height: `${4 + i * 3}px` }}></i>`)}</span>`;
 }
 
-function DeviceList({ devices, picked, busy, op }) {
+function DeviceList({ devices, picked, busy, op, wii }) {
   const [showAll, setShowAll] = useState(false);
   const pads = devices.filter((d) => d.pad);
   const others = devices.filter((d) => !d.pad);
@@ -569,34 +569,42 @@ function DeviceList({ devices, picked, busy, op }) {
       ${d.paired ? html`<span class="pd-tag pd-gray">配过</span>` : null}
       ${d.connected ? html`<span class="pd-tag pd-gray">连着</span>` : null}
     </span>
-    <button class=${d.pad ? 'btn-dark' : 'btn-light'} disabled=${busy} title=${busy ? tr('还在搜索：等它搜完再点') : ''} onClick=${() => op({ op: 'pair', mac: d.mac }, 180000)}>配这个</button>
+    ${wii && d.paired && d.connected ? null : html`<button class=${d.pad ? 'btn-dark' : 'btn-light'}
+      disabled=${busy} title=${busy ? tr('还在搜索：等它搜完再点') : ''}
+      onClick=${() => op({ op: 'pair', mac: d.mac }, 180000)}>配这个</button>`}
   </div>`;
   return html`<div class="pd-devs">
-    ${pads.length ? pads.map(row) : html`<div class="pd-empty">还没搜到手柄。手柄的灯在快闪吗？</div>`}
+    ${pads.length ? pads.map(row) : html`<div class="pd-empty">${wii
+      ? tr('还没找到 Wii Remote。请再次按 SYNC，然后重新搜索。')
+      : tr('还没搜到手柄。手柄的灯在快闪吗？')}</div>`}
     ${others.length ? html`<button class="pd-link" onClick=${() => setShowAll(!showAll)}>${showAll ? tr('收起') : tr`还有 ${others.length} 个不像手柄的蓝牙设备`}</button>` : null}
     ${showAll ? others.map(row) : null}
   </div>`;
 }
 
-function Wizard({ w, op, kind, setKind, onClose }) {
+export function Wizard({ w, op, kind, setKind, onClose, wii = false }) {
   const st = w?.state || 'idle';
   const busy = st === 'running';
   const k = kindOf(kind);
   const steps = w?.steps || [];
   const err = w?.error;
   const cfgBusy = w?.configd_busy_s;
+  const search = () => op(wii ? { op: 'scan', seconds: 12, controller: 'wii' } : { op: 'scan', seconds: 12 }, 30000);
+  const retry = () => wii && (!w.retry?.mac || w.retry.op === 'scan')
+    ? search() : op(w.retry || { op: 'scan', seconds: 12 }, 180000);
   return html`<section class="board pd-card pd-wizard" id="pd-wizard" tabIndex="-1">
-    <div class="pd-card-h"><h3>配对新手柄</h3>
+    <div class="pd-card-h"><h3>${wii ? tr('配对 Wii Remote') : tr('配对新手柄')}</h3>
       ${!busy ? html`<button class="pd-link" onClick=${onClose}>关掉</button>` : null}</div>
     ${cfgBusy ? html`<div class="banner warn" role="status"><b>configd 上一次配对还没做完</b><span class="more">它停不了，大约还要 ${cfgBusy} 秒，做完之前不能再配。</span></div>` : null}
     ${st === 'idle' ? html`
+      ${wii ? html`<p>打开电池盖，按下红色 SYNC 键。指示灯闪烁后，开始搜索并选择找到的 Wii Remote。</p>` : html`
       <div class="pd-kinds" role="radiogroup" aria-label="手柄类型">
         ${Object.entries(KINDS).map(([key, x]) => html`<button role="radio" aria-checked=${kind === key} class=${kind === key ? 'pd-on' : ''} onClick=${() => setKind(key)}>${tr(x.label)}</button>`)}
       </div>
-      <ol class="pd-how">${k.how.map((s) => html`<li>${s}</li>`)}</ol>
+      <ol class="pd-how">${k.how.map((s) => html`<li>${s}</li>`)}</ol>`}
       <div class="pd-btns">
-        <button class="btn-dark" disabled=${!!cfgBusy} onClick=${() => op({ op: 'scan', seconds: 12 }, 30000)}>灯在快闪了，开始搜索</button>
-        <button class="btn-light" disabled=${!!cfgBusy} title="照官方 robotctl pad pair：不列清单，自动挑正在配对状态的那个" onClick=${() => op({ op: 'pair' }, 180000)}>直接配（自动挑）</button>
+        <button class="btn-dark" disabled=${!!cfgBusy} onClick=${search}>灯在快闪了，开始搜索</button>
+        ${wii ? null : html`<button class="btn-light" disabled=${!!cfgBusy} title="照官方 robotctl pad pair：不列清单，自动挑正在配对状态的那个" onClick=${() => op({ op: 'pair' }, 180000)}>直接配（自动挑）</button>`}
       </div>
       <p class="pd-small-p">搜索大约 12 秒。搜索时鸭子的 WiFi 可能会卡一下（蓝牙和 WiFi 是同一颗芯片）。鸭子在走的时候不能搜。</p>
       ${w.helper_available === false ? html`<p class="pd-small-p"><b>没有新版小助手</b>：这块板配新手柄要先停 btd，Studio 做不了，可能配不上。重装小助手，或者在鸭子上运行 <code>sudo robotctl pad pair</code>。</p>`
@@ -606,19 +614,21 @@ function Wizard({ w, op, kind, setKind, onClose }) {
       <ol class="pd-steps">${steps.map((s) => html`<li class=${'pd-s-' + s.state}>
         <span class="pd-mark">${STEP_ICON[s.state] || ''}</span>
         <span>${tr(s.label)}${s.note ? html`<small>${s.note}</small>` : null}</span></li>`)}</ol>
-      ${w.phase === 'scan' || w.phase === 'pick' ? html`<${DeviceList} devices=${w.devices || []} picked=${w.picked} busy=${busy} op=${op} />` : null}
+      ${w.phase === 'scan' || w.phase === 'pick' ? html`<${DeviceList} devices=${w.devices || []} picked=${w.picked} busy=${busy} op=${op} wii=${wii} />` : null}
       ${err ? html`<div class="pd-err" role="alert">
         <b>${tr(err.msg)}</b>
         ${err.fix ? html`<div>怎么办：${err.fix}</div>` : null}
         ${err.raw ? html`<details><summary>原文</summary><code>${err.raw}</code></details>` : null}
       </div>` : null}
       ${w.phase === 'keys' && st !== 'done' ? html`<p class="pd-small-p">把每个键按一遍、两个摇杆各推一圈。上面手柄图上按过的键会变成浅色描边。</p>` : null}
-      ${st === 'done' ? html`<div class="pd-result pd-good">✓ 配好了：${w.result_name || tr('手柄')}。重启鸭子以后它会自己回连（开手柄就行）。</div>` : null}
+      ${st === 'done' ? html`<div class="pd-result pd-good">${wii
+        ? tr('Wii Remote 已通过蓝牙连接。请在手柄页检查 Microduck Wii Remote 的按键输入。')
+        : html`✓ 配好了：${w.result_name || tr('手柄')}。重启鸭子以后它会自己回连（开手柄就行）。`}</div>` : null}
       <div class="pd-btns">
         ${busy ? html`<button class="btn-light" onClick=${() => op({ op: 'cancel' })}>停下</button>` : null}
-        ${w.phase === 'pick' && !busy ? html`<button class="btn-light" disabled=${!!cfgBusy} onClick=${() => op({ op: 'scan', seconds: 12 }, 30000)}>再搜一次</button>` : null}
+        ${w.phase === 'pick' && !busy ? html`<button class="btn-light" disabled=${!!cfgBusy} onClick=${search}>再搜一次</button>` : null}
         ${w.phase === 'keys' && st !== 'done' ? html`<button class="btn-dark" onClick=${() => op({ op: 'keys_done' })}>按键都对，完成</button>` : null}
-        ${st === 'failed' ? html`<button class="btn-dark" disabled=${!!cfgBusy} onClick=${() => op(w.retry || { op: 'scan', seconds: 12 }, 180000)}>重试</button>` : null}
+        ${st === 'failed' ? html`<button class="btn-dark" disabled=${!!cfgBusy} onClick=${retry}>重试</button>` : null}
         ${!busy ? html`<button class="btn-light" onClick=${() => op({ op: 'wizard_reset' })}>${st === 'done' ? tr('好的') : tr('从头来')}</button>` : null}
       </div>
       ${w.via ? html`<p class="pd-small-p">配对走的是：${w.via}${w.elapsed_s != null ? tr` · 用了 ${w.elapsed_s.toFixed(0)} 秒` : ''}</p>` : null}`}
@@ -1289,6 +1299,7 @@ const TABBAR_PX = 83;       // 手机底栏（styles.css .tabbar）
 export function PadPage({ st, pad, link, api, previewActive = false, live: duckLive = true }) {
   const [msg, setMsg] = useState(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [controllerMode, setControllerMode] = useState('original');
   const [mappingOpen, setMappingOpen] = useState(false);
   const [kind, setKind] = useState('xbox');
   const [visualFits, setVisualFits] = useState(true);
@@ -1399,6 +1410,14 @@ export function PadPage({ st, pad, link, api, previewActive = false, live: duckL
   useEffect(() => { if (w.state === 'idle' && !wizardOpen) setMsg(null); }, [w.state]);
 
   const connected = !!s.active || live.state === 'attached';
+  const openWizard = () => {
+    setWizardOpen(true);
+    if (controllerMode === 'wii') requestAnimationFrame(() => {
+      const wizard = document.getElementById('pd-wizard');
+      wizard?.scrollIntoView({ block: 'center' });
+      wizard?.focus({ preventScroll: true });
+    });
+  };
   const tapTag = { attached: tr('实时'), waiting: tr('等手柄'), absent: tr('看不到按键'), denied: tr('没权限读按键'), error: tr('读不到按键'), connecting: tr('连接中'), off: '' }[live.state] || '';
   return html`<section class="pd-page" id="pad-block" ref=${rootRef} aria-label="手柄">
     <header class="pd-head">
@@ -1406,9 +1425,10 @@ export function PadPage({ st, pad, link, api, previewActive = false, live: duckL
       <${Summary} pad=${pad} />
       <span class="sv-spacer"></span>
       <button class="btn-light" type="button" data-map-open onClick=${() => { setMappingOpen(true); requestAnimationFrame(() => document.querySelector('.pad-mapping')?.scrollIntoView({ block: 'start' })); }}>重新映射／校准</button>
-      ${!showWizard ? html`<button class="btn-dark" onClick=${() => setWizardOpen(true)}>${connected ? tr('再配一个手柄') : tr('配对手柄')}</button>` : null}
+      ${!showWizard ? html`<button class="btn-dark" onClick=${openWizard}>${controllerMode === 'wii'
+        ? tr('配对 Wii Remote') : connected ? tr('再配一个手柄') : tr('配对手柄')}</button>` : null}
     </header>
-    <${ControllerMode} api=${api} />
+    <${ControllerMode} api=${api} onActive=${setControllerMode} />
     ${mappingOpen ? html`<${PadMapping} mapping=${pad?.mapping} link=${link} active=${previewActive} Diagram=${GamepadSvg} onClose=${() => setMappingOpen(false)} />` : null}
     ${msg ? html`<div class="banner bad" role="alert"><b>${tr(msg)}</b><a href="#" onClick=${(e) => { e.preventDefault(); setMsg(null); }}>知道了</a></div>` : null}
     ${s.error && live.state !== 'attached' ? html`<div class="banner warn" role="status"><b>读不到 configd 的手柄状态</b><span class="more">${tr(s.error)}</span></div>` : null}
@@ -1439,7 +1459,9 @@ export function PadPage({ st, pad, link, api, previewActive = false, live: duckL
       <${Remote} st=${st} pad=${pad} link=${link} vp=${vp} />
     </div>
     <div class="pd-more">
-      ${showWizard ? html`<${Wizard} w=${w} op=${op} kind=${kind} setKind=${setKind} onClose=${() => { setWizardOpen(false); op({ op: 'wizard_reset' }); }} />` : null}
+      ${showWizard ? html`<${Wizard} w=${w} op=${op} kind=${kind} setKind=${setKind}
+        wii=${w.pairing_type === 'wii' || w.state === 'idle' && controllerMode === 'wii'}
+        onClose=${() => { setWizardOpen(false); op({ op: 'wizard_reset' }); }} />` : null}
       <${EStopTest} pad=${pad} op=${op} />
       <${KnownPads} pad=${pad} op=${op} />
     </div>

@@ -4,7 +4,7 @@ import { html, useEffect, useState } from './i18n/ui.js';
 const ENDPOINT = '/api/controller-mode';
 const choices = () => ({ original: tr('原有手柄'), wii: 'Wii Remote' });
 
-export function ControllerMode({ api }) {
+export function ControllerMode({ api, onActive }) {
   const [state, setState] = useState(null);
   const [choice, setChoice] = useState('');
   const [saving, setSaving] = useState(false);
@@ -13,6 +13,7 @@ export function ControllerMode({ api }) {
   const read = (next) => {
     setState(next);
     setChoice(next.pending || next.active);
+    onActive?.(next.active);
   };
   useEffect(() => {
     let active = true;
@@ -24,7 +25,7 @@ export function ControllerMode({ api }) {
       if (active) setError(tr('暂时无法读取或保存手柄类型。'));
     });
     return () => { active = false; };
-  }, [api]);
+  }, [api, onActive]);
 
   const save = async (event) => {
     event.preventDefault();

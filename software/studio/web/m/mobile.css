@@ -100,6 +100,11 @@ a { color: var(--link); text-decoration: none; }
 
 .m-card { background: var(--board); border-radius: var(--radius-board); box-shadow: 0 0 0 1px var(--board-edge); }
 .m-card + .m-card { margin-top: 12px; }
+.m-pair-wizard .pd-wizard { background: var(--board); border-radius: var(--radius-board); }
+.m-pair-wizard .pd-card button { font: inherit; max-width: 100%; }
+.m-pair-wizard .pd-card .pd-dev-name { overflow-wrap: anywhere; }
+.m-pair-wizard .pd-card .pd-dev { grid-template-columns: auto minmax(0, 1fr); }
+.m-pair-wizard .pd-card .pd-tags, .m-pair-wizard .pd-card .pd-dev button { grid-column: 2; }
 .m-pad { padding: 16px; }
 .m-h2 { font-size: 15px; font-weight: 600; margin: 20px 2px 10px; }
 .m-h2:first-child { margin-top: 4px; }

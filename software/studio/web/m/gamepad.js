@@ -1,5 +1,6 @@
 import { t as tr } from '../i18n/core.js';
 import { ControllerMode } from '../controller-mode.js';
+import { Wizard } from '../pad.js';
 // 手柄页：两个虚拟摇杆 + 一排动作键。
 //
 // 协议完全照 web/pad.js 顶部那份说明，一条都没改：
@@ -111,9 +112,11 @@ function Stick({ cap, onChange, onEnd }) {
   </div>`;
 }
 
-export function GamepadPage({ st, live, say }) {
+export function GamepadPage({ st, pad, live, say }) {
   const [mode, setMode] = useState('drive');
   const [busy, setBusy] = useState(null);
+  const [controllerMode, setControllerMode] = useState('original');
+  const [pairing, setPairing] = useState(false);
   const left = useRef({ x: 0, y: 0, on: false });
   const right = useRef({ x: 0, y: 0, on: false });
   const modeRef = useRef(mode);
@@ -199,12 +202,23 @@ export function GamepadPage({ st, live, say }) {
     disabled=${Boolean(busy)} onClick=${() => fire(k)}>
     ${actionLabel(k)}
   </button>`;
+  const pairOp = async (args, timeout = 15000) => {
+    const result = await link.cmd('pad.op', args, timeout);
+    if (!result.ok) say(tr(result.reason || result.error || tr('没成功')), true);
+    return result;
+  };
 
   // 「开始走」＝打开走路策略的总开关，「停止策略」＝停下并关掉策略。两个并排放在摇杆下面：
   // 「推摇杆没反应」的唯一解法是「开始走」，混在动作格里最容易被漏掉（用户 11-02 提的）。
 
   return html`<div>
-    <${ControllerMode} api=${api} />
+    <${ControllerMode} api=${api} onActive=${setControllerMode} />
+    ${controllerMode === 'wii' && !pairing
+      ? html`<button class="m-btn" onClick=${() => setPairing(true)}>配对 Wii Remote</button>` : null}
+    ${controllerMode === 'wii' && pairing ? html`<div class="pd-page m-pair-wizard">
+      <${Wizard} w=${pad?.wizard || { state: 'idle' }} op=${pairOp} wii
+        onClose=${() => { setPairing(false); pairOp({ op: 'wizard_reset' }); }} />
+    </div>` : null}
     ${!live ? html`<div class="m-banner">还没收到鸭子的状态，摇杆可以推，但可能不动。</div>` : null}
     ${tip ? html`<div class=${'m-banner ' + tip[0]}>${tip[1]}</div>` : null}
 

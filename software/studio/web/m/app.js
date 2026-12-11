@@ -193,7 +193,7 @@ function App() {
   let page = null;
   if (route === '/') page = html`<${Overview} st=${st} pad=${pad} live=${live} age=${age} name=${name} say=${say} />`;
   else if (route === '/voice') page = html`<${VoicePage} st=${st} pad=${pad} live=${live} name=${name} say=${say} />`;
-  else if (route === '/pad') page = html`<${GamepadPage} st=${st} live=${live} say=${say} />`;
+  else if (route === '/pad') page = html`<${GamepadPage} st=${st} pad=${pad} live=${live} say=${say} />`;
   else if (route === '/models') page = html`<${ModelsPage} api=${api} csrf=${csrfToken()} link=${link} live=${live} />`;
   else if (route === '/actions') page = html`<${ActionsPage} api=${api} csrf=${csrfToken()} link=${link} plazaUrl="https://fanhao375.github.io/microduck-replica/motion-plaza/" />`;
   else if (route === '/more/camera') page = html`<${CameraPage} live=${live} say=${say} />`;
