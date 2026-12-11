@@ -1,4 +1,5 @@
 import { t as tr } from './i18n/core.js';
+import { ControllerMode } from './controller-mode.js';
 // 手柄区块（并进了总览，往下一刷就是：总览重排方案 §1.2）：看手柄现在怎么样、配新手柄（可视化向导）、测急停、
 // 网页手柄（图上的键就能按）、网页遥控（站起来 / 开始走 / 坐下、摇杆、技能、动作）。#/pad 是总览上的锚点，打开就滚到这一块。
 //
@@ -1407,6 +1408,7 @@ export function PadPage({ st, pad, link, api, previewActive = false, live: duckL
       <button class="btn-light" type="button" data-map-open onClick=${() => { setMappingOpen(true); requestAnimationFrame(() => document.querySelector('.pad-mapping')?.scrollIntoView({ block: 'start' })); }}>重新映射／校准</button>
       ${!showWizard ? html`<button class="btn-dark" onClick=${() => setWizardOpen(true)}>${connected ? tr('再配一个手柄') : tr('配对手柄')}</button>` : null}
     </header>
+    <${ControllerMode} api=${api} />
     ${mappingOpen ? html`<${PadMapping} mapping=${pad?.mapping} link=${link} active=${previewActive} Diagram=${GamepadSvg} onClose=${() => setMappingOpen(false)} />` : null}
     ${msg ? html`<div class="banner bad" role="alert"><b>${tr(msg)}</b><a href="#" onClick=${(e) => { e.preventDefault(); setMsg(null); }}>知道了</a></div>` : null}
     ${s.error && live.state !== 'attached' ? html`<div class="banner warn" role="status"><b>读不到 configd 的手柄状态</b><span class="more">${tr(s.error)}</span></div>` : null}

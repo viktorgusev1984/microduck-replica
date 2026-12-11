@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from controller import Controller, FILES, UNIT
+from controller import APPLY_LINK, Controller, FILES, UNIT
 import wiimote_gamepad
 
 
@@ -139,6 +139,40 @@ class ControllerTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'only one Wii Remote'):
             self.control.select('wii')
         self.assertEqual(self.control.mode(), 'original')
+
+    def test_schedule_never_switches_a_running_controller(self):
+        self.control.install(Path(__file__).parent, offline=True)
+        self.system.states = {'robotd.service': 'active', 'padd.service': 'active'}
+        self.control.schedule('wii')
+        self.assertEqual(Controller(self.root).studio_status(), {
+            'available': True, 'active': 'original', 'pending': 'wii', 'apply_failed': False})
+        self.assertFalse(self.system.calls)
+        self.control.schedule('original')
+        self.assertIsNone(self.control.studio_status()['pending'])
+        self.assertFalse(self.system.calls)
+
+    def test_boot_applies_saved_mode_and_clears_the_request(self):
+        self.control.install(Path(__file__).parent, offline=True)
+        self.assertTrue((self.root / APPLY_LINK).is_file())
+        self.assertEqual((self.root / FILES['sudoers-microduck-controller']).stat().st_mode & 0o777, 0o440)
+        for mode in ('wii', 'original'):
+            self.control.schedule(mode)
+            after_reboot = Controller(self.root, self.system)
+            after_reboot.apply_pending()
+            self.assertEqual(after_reboot.studio_status(), {
+                'available': True, 'active': mode, 'pending': None, 'apply_failed': False})
+            self.system.calls.clear()
+            after_reboot.apply_pending()
+            self.assertFalse(self.system.calls)
+
+    def test_boot_activation_failure_keeps_original_and_reports_it(self):
+        self.control.install(Path(__file__).parent, offline=True)
+        self.control.schedule('wii')
+        self.system.fail = ['systemctl', 'enable', '--now', UNIT]
+        with self.assertRaises(subprocess.CalledProcessError):
+            Controller(self.root, self.system).apply_pending()
+        self.assertEqual(self.control.studio_status(), {
+            'available': True, 'active': 'original', 'pending': None, 'apply_failed': True})
 
 
 if __name__ == '__main__':

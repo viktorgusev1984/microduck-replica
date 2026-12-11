@@ -1,0 +1,2 @@
+# Studio can save a preference. It cannot change the active controller or reboot.
+radxa ALL=(root) NOPASSWD: /usr/local/bin/microduck-controller schedule original, /usr/local/bin/microduck-controller schedule wii

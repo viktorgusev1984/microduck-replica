@@ -1,4 +1,5 @@
 import { t as tr } from '../i18n/core.js';
+import { ControllerMode } from '../controller-mode.js';
 // 手柄页：两个虚拟摇杆 + 一排动作键。
 //
 // 协议完全照 web/pad.js 顶部那份说明，一条都没改：
@@ -8,7 +9,7 @@ import { t as tr } from '../i18n/core.js';
 //   drive {open:true} / {on:false}     进出手柄区
 // 后端 deadman：0.5 秒收不到摇杆帧就自己停，所以松手/断线都不会让鸭子一直走。
 import { html, useState, useEffect, useRef, useCallback } from '../i18n/ui.js';
-import { link } from './link.js';
+import { api, link } from './link.js';
 import { ACTION_GROUPS, actionLabel, runAction, nextAction } from './actions.js';
 
 const SEND_MS = 100;
@@ -203,6 +204,7 @@ export function GamepadPage({ st, live, say }) {
   // 「推摇杆没反应」的唯一解法是「开始走」，混在动作格里最容易被漏掉（用户 11-02 提的）。
 
   return html`<div>
+    <${ControllerMode} api=${api} />
     ${!live ? html`<div class="m-banner">还没收到鸭子的状态，摇杆可以推，但可能不动。</div>` : null}
     ${tip ? html`<div class=${'m-banner ' + tip[0]}>${tip[1]}</div>` : null}
 

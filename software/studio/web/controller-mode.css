@@ -1,0 +1,19 @@
+.controller-mode {
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  background: var(--board);
+  border: 1px solid var(--board-edge);
+  border-radius: 12px;
+}
+.controller-mode h3,
+.controller-mode p { margin: 0 0 8px; }
+.controller-mode form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.controller-mode label { display: grid; gap: 4px; max-width: 100%; }
+.controller-mode select,
+.controller-mode button { font: inherit; max-width: 100%; min-height: 36px; }

@@ -1,0 +1,12 @@
+[Unit]
+Description=Apply the controller mode selected in Microduck Studio
+ConditionPathExists=/etc/microduck-controller/next-mode
+After=systemd-udev-trigger.service bluetooth.service
+Before=robotd.service padd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/microduck-controller apply-pending
+
+[Install]
+WantedBy=multi-user.target

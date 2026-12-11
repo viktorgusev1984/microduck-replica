@@ -9,8 +9,7 @@ library only; repository Apache-2.0 license applies.
 
 **The original controller remains the default.** The stock image builder and
 signed updater do not install this directory. Installing it separately also
-leaves Wii disabled. Only `microduck-controller wii` enables it. Selection is
-over SSH; no Studio picker is added.
+leaves Wii disabled. Select it explicitly through Studio or SSH.
 
 ## Install and select
 
@@ -35,6 +34,14 @@ Install/reinstall always resets to `original`, including removal of autostart an
 module-load settings from the earlier custom Wii image. Stock service units,
 robot configuration and Bluetooth pairing records are left unchanged.
 
+In Studio, open **Gamepad → Controller type**, choose **Wii Remote** or
+**Original gamepad**, and save. Studio shows the active controller and any
+pending choice separately. The new choice takes effect after a reboot, before
+the stock control services start. Select the active controller again to cancel
+a pending change. The picker requires both an updated Studio and the current
+optional adapter installation. Wii pairing is a separate step over SSH.
+
+To apply immediately through SSH, stop the control services as shown above.
 Disconnect other gamepads, then select Wii:
 
 ```sh

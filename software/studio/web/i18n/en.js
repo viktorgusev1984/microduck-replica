@@ -3216,5 +3216,18 @@ export default {
   "手柄松开多久，交回给它自己（秒）": "Delay before resuming autonomous mode (s)",
   "停下多久开始东张西望（秒）": "Delay before looking around (s)",
   "最长快门（行；1 行约 0.019 毫秒，1760 行以内不掉帧）": "Exposure limit (lines, 1 line ≈ 0.019 ms, up to 1760 without reducing the frame rate)",
-  "数字增益上限（倍；越大越亮也越花）": "Digital gain limit (×). Higher gain increases brightness and noise."
+  "数字增益上限（倍；越大越亮也越花）": "Digital gain limit (×). Higher gain increases brightness and noise.",
+  "原有手柄": "Original gamepad",
+  "当前使用：{0}": "Current controller: {0}",
+  "此镜像未安装支持网页切换的 Wii 适配器。": "This image has no Wii adapter with support for switching in Studio.",
+  "下次启动时使用": "Use after restart",
+  "保存选择": "Save choice",
+  "已选择 {0}，重启鸭子后生效。": "Selected {0}. Restart the duck to apply your choice.",
+  "上次启动时未能切换手柄。请断开其他手柄后重试。": "The controller switch failed during startup. Disconnect other gamepads and try again.",
+  "暂时无法读取或保存手柄类型。": "Could not read or save the controller type.",
+  "手柄类型请求过大。": "The controller selection request was too large.",
+  "请选择有效的手柄类型。": "Select a valid controller type.",
+  "请先登录。": "Sign in to Studio first.",
+  "请求校验失败，请刷新页面再试。": "Request validation failed. Refresh the page and try again.",
+  "软件更新正在进行，请等待完成。": "Wait for the software update to finish."
 };

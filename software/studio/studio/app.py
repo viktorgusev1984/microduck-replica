@@ -41,7 +41,7 @@ from starlette.staticfiles import NotModifiedResponse, StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .auth import COOKIE, REMEMBER_S, Auth, OriginGuard
-from . import helper, voice_bluetooth
+from . import controller_mode, helper, voice_bluetooth
 from .voice_components import VoiceComponents
 from .rpc import open_conn
 from .servo import boot_id, readonly_view
@@ -310,6 +310,38 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
         return guard.origin_ok(conn.headers.get("origin"), conn.headers.get("host", ""))
 
     # ---- HTTP ----
+
+    async def api_controller_mode(request):
+        def result(body, status=200):
+            return JSONResponse(body, status_code=status, headers={'Cache-Control': 'no-store'})
+
+        _, sess = session_of(request)
+        if not sess:
+            return result({'ok': False, 'error': '请先登录。'}, 401)
+        write = request.method == 'POST'
+        if ((write or 'origin' in request.headers) and not origin_ok(request)
+                or write and request.headers.get('x-csrf') != sess['csrf']):
+            return result({'ok': False, 'error': '请求校验失败，请刷新页面再试。'}, 403)
+        mode = None
+        if write:
+            try:
+                body = json.loads(await limited_body(request, 1024))
+            except OverflowError:
+                return result({'ok': False, 'error': '手柄类型请求过大。'}, 413)
+            except (ValueError, RecursionError):
+                body = None
+            if not isinstance(body, dict) or set(body) != {'mode'} or body['mode'] not in controller_mode.MODES:
+                return result({'ok': False, 'error': '请选择有效的手柄类型。'}, 400)
+            mode = body['mode']
+            if updates.installing():
+                return result({'ok': False, 'error': '软件更新正在进行，请等待完成。'}, 409)
+        try:
+            state = await asyncio.to_thread(controller_mode.request, mode)
+            if write and not state['available']:
+                return result({'ok': False, 'error': '此镜像未安装支持网页切换的 Wii 适配器。'}, 409)
+            return result({'ok': True, 'data': state})
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return result({'ok': False, 'error': '暂时无法读取或保存手柄类型。'}, 503)
 
     async def read_microphone(message):
         return await asyncio.to_thread(microphone_request, message)
@@ -2042,6 +2074,7 @@ def build_app(*, auth, robotd, log, web_dir, duck, names=(), state_dir=None, dev
         Route("/api/maintenance", maintenance_handler, methods=["GET", "POST"]),
         Route("/healthz", healthz),
         Route("/api/session", api_session),
+        Route("/api/controller-mode", api_controller_mode, methods=["GET", "POST"]),
         Route("/api/ai", api_ai, methods=["GET", "POST"]),
         Route("/api/microphone", api_microphone, methods=["GET", "POST"]),
         Route("/api/voice-bluetooth", api_voice_bluetooth, methods=["GET", "POST"]),
