@@ -237,3 +237,15 @@ test('stock model labels show rounds once and leave user text intact', async () 
   assert.equal(t(reason), reason);
   assert.equal(modelLabel(walk), '行走＋倒地联合 · 9600 轮');
 });
+
+test('headset pairing errors preserve the idle requirement and command name', () => {
+  const reason = '请先停止动作并卸力，再搜索或配对语音蓝牙';
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    assert.doesNotMatch(t(reason), /\p{Script=Han}/u);
+    assert.match(t(reason), locale === 'ru' ? /снимите усилие/ : /release servo torque/);
+    assert.match(t('系统缺少蓝牙命令 bluetoothctl'), /bluetoothctl/);
+  }
+  setLocale('zh-CN');
+  assert.equal(t(reason), reason);
+});
