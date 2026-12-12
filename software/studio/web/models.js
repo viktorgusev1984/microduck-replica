@@ -1,3 +1,4 @@
+import { modelLabel } from './i18n/model-label.js';
 import { t as tr } from './i18n/core.js';
 // 模型库只在服务端确认成功后更新；安装、选用和正在执行是三个不同状态。
 import { html, useState, useEffect, useLayoutEffect, useRef } from './i18n/ui.js';
@@ -22,7 +23,8 @@ const taskLabel = (item) => tr(item?.task_label) || ({ walk: tr('走路 / 保持
   ground_pick: tr('低头捡东西'), kick_left: tr('左脚踢'), kick_right: tr('右脚踢'), roulade: tr('前滚翻'),
   stand: tr('独立站立') }[item?.suggested_slot || item?.task]) || item?.task || tr('用途待确认');
 const keyLabel = (button) => BUTTONS.find(b => b.button === button)?.label || button;
-const itemName = (view, id) => view?.items?.find(item => item.id === id)?.name || '';
+const displayName = item => item?.source === 'builtin' ? modelLabel(item.name) : item?.name || '';
+const itemName = (view, id) => displayName(view?.items?.find(item => item.id === id));
 const slotName = (view, slot) => tr(view?.slots?.find(s => s.slot === slot)?.label) || slot;
 const actionLabel = (view, slot) => {
   const s = view?.slots?.find(s => s.slot === slot);
@@ -157,9 +159,10 @@ function ModelItem({ item, view, cap, busy, onOp, onConfirm, onBind }) {
   const bindable = (item.slots || []).filter(slot => SKILL_SLOTS.includes(slot));
   const current = selectedSlot?.model_id === item.id;
   const removeReason = item.reason || (item.slots?.length ? tr('当前仍在使用，请先切换模型或恢复内置，再删除。') : tr('现在不能删除。'));
-  return html`<article class="models-item" data-model-id=${item.id} data-model-name=${item.name} aria-label=${tr`模型 ${item.name}`}>
+  const label = displayName(item);
+  return html`<article class="models-item" data-model-id=${item.id} data-model-name=${item.name} aria-label=${tr`模型 ${label}`}>
     <div class="models-item-head">
-      <div class="models-item-title"><h3 data-model-title>${item.name}</h3><span class="models-source">${item.source === 'builtin' ? tr('内置默认') : tr('自行导入')}</span></div>
+      <div class="models-item-title"><h3 data-model-title>${label}</h3><span class="models-source">${item.source === 'builtin' ? tr('内置默认') : tr('自行导入')}</span></div>
       <div class="models-tags">${modelState(item).map(state => html`<span class=${`models-tag ${state === tr('正在执行') ? 'running' : state === tr('当前选用') ? 'selected' : ''}`}>${state}</span>`)}</div>
     </div>
     <p class="models-purpose">用途：${taskLabel(item)}</p>
@@ -168,24 +171,24 @@ function ModelItem({ item, view, cap, busy, onOp, onConfirm, onBind }) {
       e.preventDefault();
       if (await onOp({ op: 'rename', id: item.id, name: name.trim() }, tr('名称已保存'))) setRenaming(false);
     }}>
-      <label>显示名称<input type="text" value=${name} maxLength="80" aria-label=${tr`模型名称 ${item.name}`} onInput=${e => setName(e.target.value)} disabled=${busy} /></label>
+      <label>显示名称<input type="text" value=${name} maxLength="80" aria-label=${tr`模型名称 ${label}`} onInput=${e => setName(e.target.value)} disabled=${busy} /></label>
       <button class="models-btn primary" type="submit" disabled=${busy || !cap.rename || !name.trim()}>保存名称</button>
       <button class="models-btn" type="button" disabled=${busy} onClick=${() => setRenaming(false)}>取消改名</button>
     </form>` : null}
     <div class="models-item-actions">
-      ${allowed.length > 1 ? html`<label class="models-slot-choice">用在<select value=${selectedSlot?.slot} aria-label=${tr`用途 ${item.name}`} onChange=${e => setChosen(e.target.value)} disabled=${busy || !cap.select}>
+      ${allowed.length > 1 ? html`<label class="models-slot-choice">用在<select value=${selectedSlot?.slot} aria-label=${tr`用途 ${label}`} onChange=${e => setChosen(e.target.value)} disabled=${busy || !cap.select}>
         ${allowed.map(s => html`<option value=${s.slot}>${tr(s.label)}</option>`)}
       </select></label>` : null}
-      <button class=${`models-btn ${current ? '' : 'primary'}`} type="button" data-model-action="select" aria-label=${tr`使用 ${item.name}`}
+      <button class=${`models-btn ${current ? '' : 'primary'}`} type="button" data-model-action="select" aria-label=${tr`使用 ${label}`}
         disabled=${busy || !cap.select || !item.installed || !selectedSlot || current}
         title=${tr(!cap.select ? cap.reason : current ? tr('这个用途当前已经选用了此模型') : !selectedSlot ? tr('没有可用的兼容用途') : tr`用作${tr(selectedSlot.label)}`)}
-        onClick=${() => onOp({ op: 'select', id: item.id, slot: selectedSlot.slot }, tr`已选用「${item.name}」；不会自动开始动作`)}>${current ? tr('已选用') : tr('使用此模型')}</button>
-      <button class="models-btn" type="button" aria-label=${tr`重命名 ${item.name}`} disabled=${busy || !cap.rename} onClick=${() => setRenaming(!renaming)}>改名</button>
-      ${bindable.length ? html`<button class="models-btn" type="button" data-model-action="bind" aria-label=${tr`设置按键 ${item.name}`} disabled=${busy || !cap.select}
+        onClick=${() => onOp({ op: 'select', id: item.id, slot: selectedSlot.slot }, tr`已选用「${label}」；不会自动开始动作`)}>${current ? tr('已选用') : tr('使用此模型')}</button>
+      <button class="models-btn" type="button" aria-label=${tr`重命名 ${label}`} disabled=${busy || !cap.rename} onClick=${() => setRenaming(!renaming)}>改名</button>
+      ${bindable.length ? html`<button class="models-btn" type="button" data-model-action="bind" aria-label=${tr`设置按键 ${label}`} disabled=${busy || !cap.select}
         onClick=${() => onBind(bindable[0])}>设置按键</button>` : null}
-      ${item.source !== 'builtin' ? html`<button class="models-btn danger" type="button" data-model-action="delete" aria-label=${tr`删除 ${item.name}`}
+      ${item.source !== 'builtin' ? html`<button class="models-btn danger" type="button" data-model-action="delete" aria-label=${tr`删除 ${label}`}
         disabled=${busy || !cap.delete || !item.can_delete} title=${tr(!item.can_delete ? removeReason : !cap.delete ? cap.reason : undefined)}
-        onClick=${() => onConfirm({ title: tr`删除「${item.name}」？`, lines: [tr('删除后如需再次使用，需要重新导入模型包。')],
+        onClick=${() => onConfirm({ title: tr`删除「${label}」？`, lines: [tr('删除后如需再次使用，需要重新导入模型包。')],
           label: tr('确认删除'), args: { op: 'delete', id: item.id }, success: tr('模型已删除') })}>删除</button>` : null}
     </div>
     ${item.source !== 'builtin' && !item.can_delete ? html`<p class="models-note">不能删除：${removeReason}</p>` : null}

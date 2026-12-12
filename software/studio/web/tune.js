@@ -1,4 +1,5 @@
-import { t as tr } from './i18n/core.js';
+import { getLocale, t as tr } from './i18n/core.js';
+import { modelLabel } from './i18n/model-label.js';
 // 总览下面的「运行和调参」（tuning-plan.md v2 §3）三张只读卡 + 设置页的「模型」。
 // 数从后端的调参卡来（studio/tune.py，{t:'tune'} 每秒推一次），这里只画。这一版不能改
 // （cap.can_edit 一直是 false，改动要等鸭子上装好 root 小助手，调参方案 T4/T5）。
@@ -50,7 +51,7 @@ const CSS = `
 .tune .fold > button:hover { color: var(--text); }
 .tune .foot { margin-top: 10px; font-size: 12.5px; color: var(--text-2); }
 .tune .steps { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
-.tune .steps .step { display: flex; gap: 8px; line-height: 1.6; }
+.tune .steps .step { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; line-height: 1.6; overflow-wrap: anywhere; }
 .tune .steps .mk { width: 16px; text-align: center; font-weight: 700; }
 .tune .steps .mk.s { color: var(--ok); }
 .tune .steps .mk.f { color: var(--danger); }
@@ -116,9 +117,10 @@ function RunCard({ run }) {
   const toggle = () => setOpen(!open);
   const hz = run?.loop?.hz;
   const can = run?.can_walk;
-  const walk = run?.net?.walk_model;
+  const walk = modelLabel(run?.net?.walk_model);
   const actual = run?.scale?.actual;
   const st = run?.startup;
+  const seconds = (value) => value.toLocaleString(getLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   return html`<section class="board card tn-run" aria-label="运行状态">
     <button style=${'all:unset;display:block;width:100%;cursor:pointer'} onClick=${toggle} aria-expanded=${shown}>
       <div class="summary">
@@ -126,7 +128,7 @@ function RunCard({ run }) {
         <span>·</span>
         <span class="num">${num(hz)} Hz</span>
         ${can !== null ? html`<span>·</span><span>${can ? tr('能开始走') : tr('还不能走')}</span>` : null}
-        ${walk ? html`<span>·</span><span>走路模型 ${walk}</span>` : null}
+        ${walk ? html`<span>·</span><span>${tr`走路模型 ${walk}`}</span>` : null}
         ${actual !== null && actual !== undefined ? html`<span>·</span><span>这一拍倍率 ${num(actual, 2)}</span>` : null}
         <span style="color:var(--text-2);margin-left:auto">${shown ? tr('收起 ▲') : tr('详情 ▼')}</span>
       </div>
@@ -134,18 +136,20 @@ function RunCard({ run }) {
     ${shown ? html`
       ${st && st.known ? html`<div class="group"><b>启动四步</b>
         <div class="steps">${(st.rows || []).map((r) => html`<div class="step">
-          <${StepMark} status=${r.status} /><span>${r.name}</span>
-          ${r.detail ? html`<span class="dt">${tr(r.detail)}</span>` : null}
-          ${r.at_s !== null && r.at_s !== undefined ? html`<span class="dt">（开机 ${num(r.at_s)} s）</span>` : null}
+          <${StepMark} status=${r.status} />
+          <div><span>${tr(r.name)}</span>
+            ${Number.isFinite(r.at_s) ? html`<span class="dt"> ${tr`（开机 ${seconds(r.at_s)} s）`}</span>` : null}
+            ${r.detail ? html`<div class="dt">${tr(r.detail)}</div>` : null}
+          </div>
         </div>`)}</div>
-        ${st.unsupported ? html`<div class="foot">${st.unsupported}</div>` : null}
+        ${st.unsupported ? html`<div class="foot">${tr(st.unsupported)}</div>` : null}
       </div>` : null}
       <div class="group"><b>控制</b>
         <div class="kv">
           <span>目标 / 实际频率</span><span class="num">${num(run?.loop?.target)} / ${num(hz)} Hz</span>
-          <span>超时拍数</span><span class="num">${rnd(run?.loop?.missed)}${run?.loop?.missed_per_min != null ? tr`（最近一分钟 +${rnd(run?.loop?.missed_per_min)}）` : ''}</span>
+          <span>超时拍数</span><span class="num">${rnd(run?.loop?.missed)}${run?.loop?.missed_per_min != null ? tr` （最近一分钟 +${rnd(run?.loop?.missed_per_min)}）` : ''}</span>
           <span>最近一拍多久前</span><span class="num">${num(run?.loop?.last_tick_age_ms, 0)} ms</span>
-          <span>在用哪个网络</span><span>${txt(run?.net?.active_model)}${run?.net?.scale_use_cn ? ` · ${run?.net?.scale_use_cn}` : ''}</span>
+          <span>在用哪个网络</span><span>${txt(modelLabel(run?.net?.active_model))}${run?.net?.scale_use_cn ? ` · ${tr(run.net.scale_use_cn)}` : ''}</span>
           <span>这一拍倍率</span><span class="num">${num(actual, 2)} = 基础 ${num(run?.scale?.base, 2)} × 电压 ${num(run?.scale?.volt_mult, 2)}</span>
         </div>
       </div>
@@ -154,18 +158,18 @@ function RunCard({ run }) {
           <span>关节最大偏差</span><span class="num">${num(run.guard.max_joint_error_deg, 2)}° / 容差 ${num(run.guard.joint_tolerance_deg, 2)}°</span>
           <span>机身倾角</span><span class="num">${num(run.guard.tilt_deg, 2)}° / 容差 ${num(run.guard.tilt_tolerance_deg, 2)}°</span>
           ${run.guard.reason ? html`<span>原因</span><span>${tr(run.guard.reason)}</span>` : null}
-          ${run?.refusal ? html`<span>上次被拒</span><span class="warn">${run.refusal}</span>` : null}
+          ${run?.refusal ? html`<span>上次被拒</span><span class="warn">${tr(run.refusal)}</span>` : null}
         </div>
       </div>` : null}
       <div class="group"><b>硬件</b>
         <div class="kv">
-          <span>IMU</span><span>${txt(run?.imu?.source)} · ${run?.imu?.ready === true ? tr('就绪') : run?.imu?.ready === false ? tr('没就绪') : '—'}${run?.imu?.age_ms !== undefined ? tr` · ${num(run?.imu?.age_ms, 0)} ms 前` : ''}${run?.imu?.fusion?.verdict ? tr` · 融合 ${run.imu.fusion.verdict}` : ''}</span>
+          <span>IMU</span><span>${txt(run?.imu?.source)} · ${run?.imu?.ready === true ? tr('就绪') : run?.imu?.ready === false ? tr('没就绪') : '—'}${run?.imu?.age_ms !== undefined ? tr` · ${num(run?.imu?.age_ms, 0)} ms 前` : ''}${run?.imu?.fusion?.verdict ? tr` · 融合 ${tr(run.imu.fusion.verdict)}` : ''}</span>
           <span>总线</span><span>${rnd(run?.bus?.consecutive_errors)} 次连续失败${run?.bus?.startup_failures ? tr` · ${rnd(run?.bus?.startup_failures)} 次启动失败` : ''}</span>
-          ${(run?.bus?.worst || []).length ? html`<span>超时最多的舵机</span><span>${run.bus.worst.map((w) => tr`${w.name}（超时 ${w.timeout} · 缺包 ${w.missing}）`).join(' · ')}</span>` : null}
+          ${(run?.bus?.worst || []).length ? html`<span>超时最多的舵机</span><span>${run.bus.worst.map((w) => tr`${tr(w.name)}（超时 ${w.timeout} · 缺包 ${w.missing}）`).join(' · ')}</span>` : null}
           ${run?.cpu_c !== undefined && run?.cpu_c !== null ? html`<span>主板温度</span><span class="num">${num(run.cpu_c, 0)} °C</span>` : null}
         </div>
       </div>
-      <div class="foot">${txt(run?.infer_note)}</div>
+      <div class="foot">${txt(tr(run?.infer_note))}</div>
     ` : null}
   </section>`;
 }
@@ -215,9 +219,9 @@ function FeelCard({ feel, cap }) {
         ${servo.written_p ? row(tr('上力时写入的 P'), servo.written_p.p != null ? rnd(servo.written_p.p) : '—',
           `${tr(servo.written_p.src) || ''}${servo.written_p.applied ? tr(' · 已写入') : ''}`) : null}
         ${servo.regs ? row(tr('上力前舵机里'), '', `RAM ${pdi(servo.regs.ram_before_arm)} · EEPROM ${pdi(servo.regs.eeprom)}`) : null}
-        ${(servo.warn || []).map((w) => row('', '', w, 'warn'))}
+        ${(servo.warn || []).map((w) => row('', '', tr(w), 'warn'))}
       </div>` : null}
-      ${adv && servo.regs_why ? html`<div class="foot">${servo.regs_why}</div>` : null}
+      ${adv && servo.regs_why ? html`<div class="foot">${tr(servo.regs_why)}</div>` : null}
     </div>
   </section>`;
 }
@@ -227,7 +231,7 @@ function ModelsCard({ models }) {
   const slots = models?.slots || [];
   const rollers = models?.rollers || [];
   // 名字读不到（鸭子上模型目录里的说明文件没读到）就照实说，后面跟文件指纹；别只写「没读到」（用户 10-19 看不懂）
-  const what = (s) => (s.name ? `${s.name}${s.rounds ? tr` · ${s.rounds} 轮` : ''}` : s.path ? tr('读不到模型说明') : tr('没装'));
+  const what = (s) => (s.name ? modelLabel(s.name, s.rounds) : s.path ? tr('读不到模型说明') : tr('没装'));
   const rolOn = rollers.filter((r) => r.installed);
   return html`<section class="board card" aria-label="模型">
     <h3>模型 <a href="#/models" aria-label="模型管理" style="font-size:12px;font-weight:400;color:var(--blue);text-decoration:none">管理…</a></h3>
@@ -238,11 +242,11 @@ function ModelsCard({ models }) {
         <span class="d">${what(s)}${s.sha12 ? html` · <span title="文件指纹（sha256 前 12 位）">${s.sha12}</span>` : null}
           ${s.error ? html`<br /><span class="bad">${tr(s.error)}</span>` : null}
           ${s.exec ? html`<br />幅度 ${num(s.exec.action_scale, 2)} · 头 ${num(s.exec.head_lowpass, 2)} · 腿 ${num(s.exec.legs_lowpass, 2)}` : null}
-          ${s.buttons?.length ? html`<br />手柄键：${s.buttons.join(' ')}` : null}</span>`)}
+          ${s.buttons?.length ? html`<br />手柄键： ${s.buttons.map(button => tr(button)).join(' ')}` : null}</span>`)}
       ${rollers.length ? html`<span class="k">轮滑（${rollers.length} 个）</span>
         <span><span class=${'tn-tag' + (rolOn.length ? ' on' : '')}>${rolOn.length ? tr`装了 ${rolOn.length} 个` : tr('没装')}</span></span>
         <span class="d">${tr(rolOn.length
-          ? rollers.map((r) => `${r.label.replace(/^滑轮 · /, '')} ${r.installed ? (r.rounds ? tr`${r.rounds} 轮` : tr('已装')) : tr('没装')}`).join(' · ')
+          ? rollers.map((r) => `${tr(r.label.replace(/^滑轮 · /, ''))} ${r.installed ? (r.rounds ? tr`${r.rounds} 轮` : tr('已装')) : tr('没装')}`).join(' · ')
           : tr('装了轮子才用'))}</span>` : null}
     </div>
   </section>`;
@@ -307,8 +311,8 @@ export function ModelSettings({ tune, link }) {
     <h2>模型与机器档案</h2>
     <a href="#/models" style="font-size:13px;color:var(--blue)">打开模型管理，导入模型或设置按键 →</a>
     ${slots.map((s) => html`<div class=${'slot' + (s.error ? ' err' : '')}>
-      <div><span class="nm">${tr(s.label)}</span>${s.active ? tr(' · 在用') : s.loaded ? tr(' · 已加载') : tr(' · 没装')}${s.rounds ? tr` · ${s.rounds} 轮` : ''}</div>
-      <div class="meta">${s.name ? s.name : '—'}${s.task ? ` · ${s.task}` : ''}${s.sha12 ? ` · ${s.sha12}` : ''}${s.commit ? ` · ${s.commit}` : ''}</div>
+      <div><span class="nm">${tr(s.label)}</span>${s.active ? tr(' · 在用') : s.loaded ? tr(' · 已加载') : s.path ? tr(' · 没加载') : tr(' · 没装')}</div>
+      <div class="meta">${modelLabel(s.name || '—', s.rounds)}${s.task ? ` · ${s.task}` : ''}${s.sha12 ? ` · ${s.sha12}` : ''}${s.commit ? ` · ${s.commit}` : ''}</div>
       ${s.exec ? html`<div class="meta">执行配置：幅度 ${num(s.exec.action_scale, 2)} · 头 ${num(s.exec.head_lowpass, 2)} · 腿 ${num(s.exec.legs_lowpass, 2)}</div>` : null}
       ${s.error ? html`<div class="meta" style="color:var(--danger)">${tr(s.error)}</div>` : null}
     </div>`)}

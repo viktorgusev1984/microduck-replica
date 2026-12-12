@@ -216,3 +216,24 @@ test('startup, servo and IMU messages render on the checklist and in the header'
   for (const source of messages) assert.equal(t(source), source);
   assert.equal(startupStageCopy(state).h, state.start_wait.text);
 });
+
+test('stock model labels show rounds once and leave user text intact', async () => {
+  const { modelLabel } = await import('../web/i18n/model-label.js');
+  const walk = '行走＋倒地联合 9600 轮';
+  const kick = '左脚踢球 10000 轮 · 无缩放滤波';
+  const reason = '读不到这只鸭子有哪些技能（robot.policies 只在运动模式下问）';
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const text of [modelLabel(walk), modelLabel(kick, 10000), t(reason)]) {
+      assert.doesNotMatch(text, /\p{Script=Han}/u);
+    }
+    assert.equal(modelLabel(walk, 9600), modelLabel(walk));
+    assert.equal(modelLabel(kick, 10000).match(/10000/g)?.length, 1);
+    assert.equal(modelLabel('设置'), '设置');
+    assert.equal(modelLabel('行走＋倒地联合 custom'), '行走＋倒地联合 custom');
+    assert.match(t(reason), /robot\.policies/);
+  }
+  setLocale('zh-CN');
+  assert.equal(t(reason), reason);
+  assert.equal(modelLabel(walk), '行走＋倒地联合 · 9600 轮');
+});

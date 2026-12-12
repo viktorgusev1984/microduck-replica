@@ -1216,7 +1216,7 @@ function Remote({ st, pad, link, vp }) {
         ${(m.skills || []).map((s) => html`<button class=${cx('pd-act', physSkill(s.name) && 'pd-lit')} disabled=${!s.ok || locked}
           title=${s.ok ? `robot.do ${s.name}` : tr(s.why)} onClick=${() => op({ op: 'skill', name: s.name })}>
           <b>${tr(s.label)}</b><small>${tr(s.ok || skWhy ? '' : s.why)}</small></button>`)}
-        ${!(m.skills || []).length ? html`<p class="pd-small-p">${m.skills_why || tr('这只鸭子没配技能')}</p>` : null}
+        ${!(m.skills || []).length ? html`<p class="pd-small-p">${tr(m.skills_why) || tr('这只鸭子没配技能')}</p>` : null}
       </div>
       <div class="pd-sec-h">叫一声</div>
       <div class="pd-acts pd-sounds">

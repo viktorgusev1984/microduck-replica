@@ -32,6 +32,39 @@ try {
   const errors=[], commands=[];
   page.on('pageerror',error=>errors.push(String(error)));
   page.on('websocket',socket=>socket.on('framesent',({payload})=>{try{const message=JSON.parse(payload);if(message.t==='cmd')commands.push(message);}catch{}}));
+  // The simulator normally starts successfully. Also exercise the live
+  // startup diagnostics and unavailable skills shown while waiting for the bus.
+  await page.addInitScript(() => {
+    if (location.hash || location.search) return;
+    function withStartupDiagnostics(event) {
+      const msg = JSON.parse(event.data);
+      if (msg.t !== 'tune' && msg.t !== 'pad') return;
+      if (msg.t === 'tune') {
+        msg.ready = true;
+        msg.run = {
+          phase: { kind: 'warn', word: '等待总线设备响应' },
+          net: { walk_model: '行走＋倒地联合 9600 轮' },
+          infer_note: '推理耗时：主程序不报，看超时拍数',
+          startup: { known: true, rows: [
+            { name: '配置和控制线程', at_s: 32.3, detail: '配置读取、实例锁、IPC socket、控制线程已启动' },
+            { name: '舵机总线和 IMU' }, { name: '加载模型' }, { name: '第一个控制周期' },
+          ] },
+        };
+        msg.models = { slots: [{ label: '左脚踢', name: '左脚踢球 10000 轮 · 无缩放滤波', rounds: 10000, buttons: ['十字下'] }] };
+      }
+      if (msg.t === 'pad' && msg.motion) {
+        msg.motion.skills = [];
+        msg.motion.skills_why = '读不到这只鸭子有哪些技能（robot.policies 只在运动模式下问）';
+      }
+      Object.defineProperty(event, 'data', { value: JSON.stringify(msg) });
+    }
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('message', withStartupDiagnostics);
+      }
+    };
+  });
   await page.goto(base+'/');
   await page.waitForFunction(()=>document.querySelector('.topbar .meta')?.textContent.includes('Режим движения'),{timeout:20000});
   assert.equal(await page.locator('html').getAttribute('lang'),'ru');
@@ -46,6 +79,11 @@ try {
     assert.deepEqual(untranslated, [], selector);
   };
   await checkLabels('.onb-text, .pd-pose b, .pd-key-note, .pd-why, .pd-svgbox [data-role]');
+  await page.locator('.pd-small-p').filter({ hasText: 'robot.policies' }).first().waitFor({ state: 'attached' });
+  await page.waitForSelector('.tn-run .steps');
+  await checkLabels('.tn-run, .tune .tbl, .pd-acts .pd-small-p');
+  assert.match(await page.locator('.tn-run').innerText(), /32,3 с после включения/);
+  assert.equal((await page.locator('#tune-block').innerText()).match(/10000/g)?.length, 1);
   const before=commands.length;
   await page.locator('.topbar button.estop').click();
   await page.waitForTimeout(300);
