@@ -1,38 +1,44 @@
 #!/usr/bin/env python3
-"""Translate hid-wiimote keys to a standard evdev gamepad. Python stdlib only."""
+"""Expose one Bluetooth Wii Remote as a standard gamepad for padd."""
 import fcntl
-import logging
 import os
-from pathlib import Path
+import re
 import select
-import signal
 import struct
+import sys
 import time
+from pathlib import Path
 
-EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+EV_SYN, EV_KEY = 0, 1
 SYN_REPORT, SYN_DROPPED = 0, 3
 UP, DOWN, LEFT, RIGHT = 103, 108, 105, 106
 PLUS, MINUS, HOME, B = 407, 412, 316, 305
 WIIMOTE_KEYS = {UP, DOWN, LEFT, RIGHT, PLUS, MINUS, HOME, B, 304, 257, 258}
-PAD_KEYS = (304, 305, 307, 308, 310, 311, 314, 315, 316, 317, 318)
-AXES = (0, 1, 2, 3, 4, 5, 16, 17)
 EVENT = struct.Struct('@llHHi')
 NAME = 'Microduck Wii Remote'
-ENABLED = Path('/etc/microduck-controller/wii-enabled')
+UHID_CREATE2, UHID_INPUT2 = 11, 12
+# HID Game Pad: 15 buttons and one padding bit, then signed X, Y, Rx, Ry.
+DESCRIPTOR = bytes.fromhex(
+    '05 01 09 05 a1 01'
+    '05 09 19 01 29 0f 15 00 25 01 75 01 95 0f 81 02'
+    '95 01 81 03'
+    '05 01 09 30 09 31 09 33 09 34'
+    '16 00 80 26 ff 7f 75 10 95 04 81 02 c0'
+)
 
 
-def ioctl_code(direction, number, size=0, kind='U'):
-    return (direction << 30) | (size << 16) | (ord(kind) << 8) | number
+def evdev_ioctl(direction, number, size):
+    return (direction << 30) | (size << 16) | (ord('E') << 8) | number
 
 
 def pressed_keys(fd):
     bits = bytearray(96)
-    fcntl.ioctl(fd, ioctl_code(2, 0x18, len(bits), 'E'), bits)
+    fcntl.ioctl(fd, evdev_ioctl(2, 0x18, len(bits)), bits)
     return {key for key in WIIMOTE_KEYS if bits[key // 8] & (1 << (key % 8))}
 
 
 class Mapping:
-    """Require neutral on connection; B gates motion and Start, minus always stops."""
+    """Map the D-pad directly after neutral. Only Start requires B."""
     def __init__(self):
         self.ready = False
         self.previous = set()
@@ -43,8 +49,10 @@ class Mapping:
         keys = set(keys) & WIIMOTE_KEYS
         rising = keys - self.previous
         self.previous = keys
-        if not keys:
-            self.ready = True
+        if now >= self.stop_until:
+            self.stop_until = 0
+            if not keys:
+                self.ready = True
         # A fixed pulse prevents a held minus from requesting the native 2s shutdown.
         if rising & {MINUS, HOME}:
             self.stop_until = now + .15
@@ -54,145 +62,95 @@ class Mapping:
             self.start = False
         elif self.ready and PLUS in rising:
             self.start = True
-        stopping = now < self.stop_until
-        drive = self.ready and B in keys and not stopping
-        buttons = {key: 0 for key in PAD_KEYS}
-        buttons[314] = int(stopping)
-        buttons[315] = int(self.start and drive)
-        axes = {axis: 0 for axis in AXES}
-        if drive:
+        stopping = bool(self.stop_until)
+        buttons = {314: int(stopping), 315: int(self.start)}
+        axes = {1: 0, 3: 0}
+        if self.ready:
             # One quarter stick travel, no strafe. Conflicting directions cancel.
             axes[1] = 8192 * ((DOWN in keys) - (UP in keys))
             axes[3] = 8192 * ((RIGHT in keys) - (LEFT in keys))
         return buttons, axes
 
 
-class VirtualPad:
-    def __init__(self):
-        self.fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
-        try:
-            for kind in (EV_KEY, EV_ABS):
-                fcntl.ioctl(self.fd, ioctl_code(1, 100, 4), kind)
-            for key in PAD_KEYS:
-                fcntl.ioctl(self.fd, ioctl_code(1, 101, 4), key)
-            for axis in AXES:
-                fcntl.ioctl(self.fd, ioctl_code(1, 103, 4), axis)
-            maximum, minimum = [0] * 64, [0] * 64
-            for axis in AXES:
-                minimum[axis], maximum[axis] = (-32768, 32767)
-            for axis in (2, 5):
-                minimum[axis], maximum[axis] = (0, 255)
-            for axis in (16, 17):
-                minimum[axis], maximum[axis] = (-1, 1)
-            # Xbox 360 USB input identity supplies the standard gilrs mapping.
-            descriptor = struct.pack('@80sHHHHI', NAME.encode(), 3, 0x045e, 0x028e, 0x0114, 0)
-            descriptor += struct.pack('@256i', *(maximum + minimum + [0] * 128))
-            os.write(self.fd, descriptor)
-            fcntl.ioctl(self.fd, ioctl_code(0, 1))
-            self.previous = None
-            self.write(Mapping().frame(set(), 0))
-        except BaseException:
-            os.close(self.fd)
-            raise
-
-    def write(self, frame):
-        if frame == self.previous:
-            return
-        buttons, axes = frame
-        events = [(EV_KEY, key, value) for key, value in buttons.items()]
-        events += [(EV_ABS, axis, value) for axis, value in axes.items()]
-        events.append((EV_SYN, SYN_REPORT, 0))
-        os.write(self.fd, b''.join(EVENT.pack(0, 0, *event) for event in events))
-        self.previous = frame
-
-    def close(self):
-        try:
-            self.write(Mapping().frame(set(), 0))
-            fcntl.ioctl(self.fd, ioctl_code(0, 2))
-        finally:
-            os.close(self.fd)
+def remote_address(fd):
+    # Check the open descriptor as well as the udev match before grabbing input.
+    dev = os.fstat(fd).st_rdev
+    source = Path(f'/sys/dev/char/{os.major(dev)}:{os.minor(dev)}/device')
+    if (source / 'name').read_text().strip() != 'Nintendo Wii Remote':
+        raise ValueError('Expected the main Wii Remote input device')
+    identity = bytearray(8)
+    fcntl.ioctl(fd, evdev_ioctl(2, 0x02, 8), identity)
+    bus, vendor, product, _ = struct.unpack('=4H', identity)
+    if (bus, vendor) != (5, 0x057e) or product not in (0x0306, 0x0330):
+        raise ValueError('Unexpected Wii Remote identity')
+    # hid-wiimote stores the Bluetooth address on its parent HID device.
+    uevent = (source / 'device/uevent').read_text()
+    match = re.search(r'^HID_UNIQ=((?:[a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2})$', uevent, re.M)
+    if not match:
+        raise ValueError('No Wii Remote Bluetooth address')
+    return match[1]
 
 
-def candidates():
-    for entry in sorted(Path('/sys/class/input').glob('event*')):
-        try:
-            name = (entry / 'device/name').read_text().strip()
-            vendor = (entry / 'device/id/vendor').read_text().strip()
-            if name == 'Nintendo Wii Remote' and vendor == '057e':
-                yield Path('/dev/input') / entry.name
-        except OSError:
+def create_gamepad(fd, address):
+    # UHID preserves the physical MAC for Studio's stock pairing check.
+    header = struct.pack('=I128s64s64sHHIIII', UHID_CREATE2, NAME.encode(), b'',
+                         address.encode(), len(DESCRIPTOR), 6, 0, 0, 1, 0)
+    os.write(fd, header + DESCRIPTOR)
+
+
+def report(frame):
+    buttons, axes = frame
+    # HID buttons 11 and 12 are Linux BTN_SELECT and BTN_START.
+    mask = (buttons[314] << 10) | (buttons[315] << 11)
+    payload = struct.pack('=H4h', mask, 0, axes[1], axes[3], 0)
+    return struct.pack('=IH', UHID_INPUT2, len(payload)) + payload
+
+
+def forward(source, gamepad):
+    mapper = Mapping()
+    keys = pressed_keys(source)
+    neutral = report(Mapping().frame(set(), 0))
+    os.write(gamepad, report(mapper.frame(keys, time.monotonic())))
+    poll = select.poll()
+    poll.register(source, select.POLLIN)
+    dropping = False
+    while True:
+        # Wake to release Select even if no button changes arrive.
+        timeout = None
+        if mapper.stop_until:
+            timeout = max(0, int((mapper.stop_until - time.monotonic()) * 1000) + 1)
+        events = poll.poll(timeout)
+        if not events:
+            os.write(gamepad, report(mapper.frame(keys, time.monotonic())))
             continue
-
-
-def run_remote(path, enabled=lambda: True):
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
-    pad = None
-    try:
-        # Keep the physical keyboard-style device from also reaching other consumers.
-        fcntl.ioctl(fd, ioctl_code(1, 0x90, 4, 'E'), 1)
-        keys = pressed_keys(fd)
-        mapper = Mapping()
-        pad = VirtualPad()
-        poll = select.poll()
-        poll.register(fd, select.POLLIN | select.POLLHUP | select.POLLERR)
-        dropping = False
-        logging.info('Connected %s; release all buttons before driving', path)
-        while enabled():
-            for _, flags in poll.poll(20):
-                if flags & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
-                    return
-                data = os.read(fd, EVENT.size * 64)
-                if not data or len(data) % EVENT.size:
-                    return
-                for _, _, kind, code, value in EVENT.iter_unpack(data):
-                    if kind == EV_SYN and code == SYN_DROPPED:
-                        # Lost events: immediately neutralize and require release/re-arm.
-                        pad.write(Mapping().frame(set(), 0))
-                        mapper = Mapping()
-                        dropping = True
-                    elif kind == EV_SYN and code == SYN_REPORT:
-                        if dropping:
-                            keys = pressed_keys(fd)
-                            dropping = False
-                        pad.write(mapper.frame(keys, time.monotonic()))
-                    elif not dropping and kind == EV_KEY and code in WIIMOTE_KEYS:
-                        if value:
-                            keys.add(code)
-                        else:
-                            keys.discard(code)
-            if not dropping:
-                pad.write(mapper.frame(keys, time.monotonic()))
-    finally:
-        try:
-            if pad is not None:
-                pad.close()
-        finally:
-            os.close(fd)
-        logging.info('Disconnected; virtual gamepad removed')
+        if events[0][1] & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
+            return
+        data = os.read(source, EVENT.size * 64)
+        if not data:
+            return
+        for _, _, kind, code, value in EVENT.iter_unpack(data):
+            if kind == EV_SYN and code == SYN_DROPPED:
+                os.write(gamepad, neutral)
+                mapper = Mapping()
+                dropping = True
+            elif kind == EV_SYN and code == SYN_REPORT:
+                if dropping:
+                    keys = pressed_keys(source)
+                    dropping = False
+                os.write(gamepad, report(mapper.frame(keys, time.monotonic())))
+            elif not dropping and kind == EV_KEY and code in WIIMOTE_KEYS:
+                if value:
+                    keys.add(code)
+                else:
+                    keys.discard(code)
 
 
 def main():
-    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(message)s')
-    # Also guard direct invocation; installing files must never opt in to Wii.
-    if not ENABLED.is_file():
-        logging.info('Original controller selected; Wii adapter is disabled')
-        return
-    def stop(signum, frame):
-        raise SystemExit(0)
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    lockdir = Path('/run/microduck-wiimote')
-    lockdir.mkdir(exist_ok=True)
-    with (lockdir / 'lock').open('w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        while ENABLED.is_file():
-            for path in candidates():
-                try:
-                    run_remote(path, enabled=ENABLED.is_file)
-                except OSError:
-                    logging.exception('Controller unavailable; retrying')
-                break
-            time.sleep(1)
+    with open(sys.argv[1], 'rb', buffering=0) as remote, open('/dev/uhid', 'r+b', buffering=0) as gamepad:
+        address = remote_address(remote.fileno())
+        fcntl.ioctl(remote, evdev_ioctl(1, 0x90, 4), 1)  # EVIOCGRAB
+        create_gamepad(gamepad.fileno(), address)
+        forward(remote.fileno(), gamepad.fileno())
 
 
 if __name__ == '__main__':

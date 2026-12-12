@@ -1,159 +1,91 @@
-"""Run explicitly in the isolated Linux build container; creates synthetic input devices."""
+"""Exercise the Linux Wii driver with a simulated Bluetooth remote in a test VM."""
 import fcntl
 import os
 from pathlib import Path
-import select
-import shutil
-import stat
 import struct
 import subprocess
 import sys
 import time
-import tempfile
 import unittest
-from unittest.mock import patch
 
-from wiimote_gamepad import EVENT, WIIMOTE_KEYS, ioctl_code, B, UP, MINUS, NAME, VirtualPad
+import wiimote_gamepad as wii
 
 
-@unittest.skipUnless(os.environ.get('MICRODUCK_WII_UINPUT_TEST') == '1' and
-                     sys.platform == 'linux' and os.access('/dev/uinput', os.W_OK),
-                     'Set MICRODUCK_WII_UINPUT_TEST=1 in an isolated Linux test environment')
+@unittest.skipUnless(os.environ.get('MICRODUCK_WII_UHID_TEST') == '1',
+                     'Requires an isolated Linux VM with hid-wiimote and uhid')
 class LinuxInputTest(unittest.TestCase):
     def node(self, name):
-        for _ in range(100):
-            for entry in Path('/sys/class/input').glob('event*'):
-                try:
-                    if (entry / 'device/name').read_text().strip() != name:
-                        continue
-                    path = Path('/dev/input') / entry.name
-                    if not path.exists():
-                        major, minor = map(int, (entry / 'dev').read_text().split(':'))
-                        os.mknod(path, stat.S_IFCHR | 0o600, os.makedev(major, minor))
-                        self.nodes.append(path)
+        for _ in range(500):
+            for path in Path('/sys/class/input').glob('event*'):
+                if (path / 'device/name').read_text().strip() == name:
                     return path
-                except FileNotFoundError:
-                    continue
-            time.sleep(.02)
-        self.fail('Input device did not appear: ' + name)
+            time.sleep(.025)
+        self.fail(f'No input node for {name}')
 
-    def setUp(self):
-        self.nodes = []
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.enabled = Path(temporary.name) / 'enabled'
-        self.enabled.touch()
-        self.source = os.open('/dev/uinput', os.O_WRONLY)
-        self.addCleanup(os.close, self.source)
-        fcntl.ioctl(self.source, ioctl_code(1, 100, 4), 1)
-        for key in WIIMOTE_KEYS:
-            fcntl.ioctl(self.source, ioctl_code(1, 101, 4), key)
-        header = struct.pack('@80sHHHHI', b'Nintendo Wii Remote', 5, 0x057e, 0x0306, 1, 0)
-        os.write(self.source, header + bytes(64 * 4 * 4))
-        fcntl.ioctl(self.source, ioctl_code(0, 1))
-        self.source_path = self.node('Nintendo Wii Remote')
-        self.child = subprocess.Popen([sys.executable, '-c',
-            'from wiimote_gamepad import run_remote; from pathlib import Path; import sys; '
-            'run_remote(sys.argv[1], enabled=Path(sys.argv[2]).is_file)',
-            str(self.source_path), str(self.enabled)],
-            cwd=Path(__file__).parent)
-        self.addCleanup(self.cleanup)
-        self.output = os.open(self.node(NAME), os.O_RDONLY | os.O_NONBLOCK)
-        self.addCleanup(os.close, self.output)
-        time.sleep(.1)
+    def properties(self, path):
+        output = subprocess.check_output(['udevadm', 'test', '--action=add', path],
+                                         stderr=subprocess.PIPE, text=True)
+        return dict(line.split('=', 1) for line in output.splitlines() if '=' in line)
 
-    def cleanup(self):
-        if self.child.poll() is None:
-            self.child.terminate()
-        self.child.wait(timeout=3)
-        for path in self.nodes:
-            path.unlink(missing_ok=True)
+    def test_pairing_identity_input_and_disconnect(self):
+        mac = '01:23:45:67:89:AB'
+        remote = open('/dev/uhid', 'r+b', buffering=0)
+        self.addCleanup(remote.close)
+        # hid-wiimote reads raw 0x30 button reports from this Bluetooth HID device.
+        descriptor = bytes.fromhex('05 01 09 05 a1 01 85 30 75 08 95 02 81 03 c0')
+        header = struct.pack('=I128s64s64sHHIIII', wii.UHID_CREATE2, b'Nintendo RVL-CNT-01',
+                             b'', mac.encode(), len(descriptor), 5, 0x057e, 0x0306, 1, 0)
+        remote.write(header + descriptor)
+        source = self.node('Nintendo Wii Remote')
+        props = self.properties(source)
+        self.assertEqual(props['SYSTEMD_WANTS'], f'microduck-wiimote@{source.name}.service')
+        self.assertNotEqual(props.get('ID_INPUT_JOYSTICK'), '1')
 
-    def emit(self, *keys):
-        os.write(self.source, b''.join(EVENT.pack(0, 0, 1, code, value) for code, value in keys)
-                 + EVENT.pack(0, 0, 0, 0, 0))
-        time.sleep(.06)
+        # Stand in for systemd in the isolated VM.
+        child = subprocess.Popen([sys.executable, '-I', wii.__file__, '/dev/input/' + source.name])
+        self.addCleanup(child.wait, timeout=3)
+        self.addCleanup(child.terminate)
+        pad = self.node(wii.NAME)
+        self.assertEqual((pad / 'device/uniq').read_text().strip(), mac)
+        props = self.properties(pad)
+        self.assertEqual(props['ID_INPUT_JOYSTICK'], '1')
+        self.assertNotIn('SYSTEMD_WANTS', props)
+        output = open('/dev/input/' + pad.name, 'rb', buffering=0)
+        self.addCleanup(output.close)
 
-    def axis(self, code):
-        data = bytearray(24)
-        fcntl.ioctl(self.output, ioctl_code(2, 0x40 + code, 24, 'E'), data)
-        return struct.unpack('@6i', data)[0]
+        def send(first, second):
+            remote.write(struct.pack('=IHBBB', wii.UHID_INPUT2, 3, 0x30, first, second))
+            time.sleep(.06)
 
-    def button(self, code):
-        data = bytearray(96)
-        fcntl.ioctl(self.output, ioctl_code(2, 0x18, 96, 'E'), data)
-        return bool(data[code // 8] & (1 << (code % 8)))
+        def axis(code):
+            data = bytearray(24)
+            fcntl.ioctl(output, wii.evdev_ioctl(2, 0x40 + code, 24), data)
+            return struct.unpack('=6i', data)[0]
 
-    def test_input_to_gamepad_and_disconnect(self):
-        identity = bytearray(8)
-        fcntl.ioctl(self.output, ioctl_code(2, 0x02, 8, 'E'), identity)
-        self.assertEqual(struct.unpack('@4H', identity), (3, 0x045e, 0x028e, 0x0114))
-        self.emit((UP, 1))
-        self.assertEqual(self.axis(1), 0)
-        self.emit((B, 1))
-        self.assertEqual(self.axis(1), -8192)
-        self.emit((B, 0))
-        self.assertEqual(self.axis(1), 0)
-        self.emit((B, 1), (MINUS, 1))
-        self.assertTrue(self.button(314))
-        self.assertEqual(self.axis(1), 0)
+        def button(code):
+            bits = bytearray(96)
+            fcntl.ioctl(output, wii.evdev_ioctl(2, 0x18, len(bits)), bits)
+            return bool(bits[code // 8] & (1 << (code % 8)))
+
+        send(8, 0)  # Up alone
+        self.assertEqual(axis(1), -8192)
+        send(8, 4)  # B + Up
+        self.assertEqual(axis(1), -8192)
+        send(2, 0)  # Right alone
+        self.assertEqual(axis(1), 0)
+        self.assertEqual(axis(3), 8192)
+        send(0, 0)
+        self.assertEqual(axis(3), 0)
+        send(16, 0)  # Plus alone
+        self.assertFalse(button(315))
+        send(0, 4)
+        send(16, 4)  # B + Plus
+        self.assertTrue(button(315))
+        send(0, 128)  # Home
+        self.assertTrue(button(314))
+        self.assertFalse(button(315))
         time.sleep(.2)
-        self.assertFalse(self.button(314))
-        self.emit((MINUS, 0))
-        self.assertEqual(self.axis(1), 0)
-        self.emit((B, 0), (UP, 0))
-        self.emit((B, 1), (UP, 1))
-        self.assertEqual(self.axis(1), -8192)
-        fcntl.ioctl(self.source, ioctl_code(0, 2))
-        self.assertEqual(self.child.wait(timeout=3), 0)
-        poll = select.poll()
-        poll.register(self.output, select.POLLHUP | select.POLLERR)
-        self.assertTrue(poll.poll(1000), 'Virtual pad must disappear when source disconnects')
-
-    def test_removing_opt_in_removes_virtual_pad(self):
-        self.emit((B, 1), (UP, 1))
-        self.assertEqual(self.axis(1), -8192)
-        self.enabled.unlink()
-        self.assertEqual(self.child.wait(timeout=3), 0)
-        poll = select.poll()
-        poll.register(self.output, select.POLLHUP | select.POLLERR)
-        self.assertTrue(poll.poll(1000), 'Virtual pad must disappear when Wii mode is disabled')
-
-    @unittest.skipUnless(shutil.which('udevadm'), 'udevadm required')
-    def test_udev_restores_source_and_leaves_other_gamepads_unchanged(self):
-        # This test is intentionally opt-in: it temporarily installs real udev rules.
-        flag = Path('/etc/microduck-controller/wii-enabled')
-        rule = Path('/run/udev/rules.d/99-microduck-wiimote.rules')
-        if flag.exists() or rule.exists() or Path('/etc/udev/rules.d/99-microduck-wiimote.rules').exists():
-            self.skipTest('requires a clean isolated test system, not an installed robot')
-        flag.parent.mkdir(parents=True, exist_ok=True)
-        rule.parent.mkdir(parents=True, exist_ok=True)
-        self.addCleanup(flag.unlink, missing_ok=True)
-        self.addCleanup(rule.unlink, missing_ok=True)
-        shutil.copyfile(Path(__file__).with_name(rule.name), rule)
-        with patch('wiimote_gamepad.NAME', 'Original Gamepad Test'):
-            original = VirtualPad()
-        self.addCleanup(original.close)
-        original_path = self.node('Original Gamepad Test')
-
-        def properties(path):
-            result = subprocess.run(['udevadm', 'test', '--action=change',
-                                     '/sys/class/input/' + path.name],
-                                    capture_output=True, text=True, check=True)
-            return dict(line.split('=', 1) for line in result.stdout.splitlines()
-                        if line.startswith('ID_INPUT') and '=' in line)
-
-        source_before = properties(self.source_path)
-        original_before = properties(original_path)
-        self.assertEqual(source_before.get('ID_INPUT_JOYSTICK'), '1')
-        self.assertEqual(original_before.get('ID_INPUT_JOYSTICK'), '1')
-        flag.touch()
-        self.assertNotEqual(properties(self.source_path).get('ID_INPUT_JOYSTICK'), '1')
-        self.assertEqual(properties(original_path), original_before)
-        flag.unlink()
-        self.assertEqual(properties(self.source_path), source_before)
-        self.assertEqual(properties(original_path), original_before)
-
-
-if __name__ == '__main__':
-    unittest.main()
+        self.assertFalse(button(314))
+        remote.close()
+        self.assertEqual(child.wait(timeout=4), 0)
+        self.assertFalse(pad.exists())

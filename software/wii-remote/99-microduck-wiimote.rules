@@ -1,5 +1,2 @@
-# Restore the kernel classification when returning from Wii to original mode.
-SUBSYSTEM=="input", KERNEL=="event*", TEST!="/etc/microduck-controller/wii-enabled", ATTRS{name}=="Nintendo Wii Remote", IMPORT{builtin}="input_id"
-# Only the explicitly selected Wii adapter overrides input classification.
-SUBSYSTEM=="input", KERNEL=="event*", TEST=="/etc/microduck-controller/wii-enabled", ATTRS{name}=="Nintendo Wii Remote", ENV{ID_INPUT_JOYSTICK}=""
-SUBSYSTEM=="input", KERNEL=="event*", TEST=="/etc/microduck-controller/wii-enabled", ATTRS{name}=="Microduck Wii Remote", ENV{ID_INPUT_JOYSTICK}="1", GROUP="input", MODE="0660"
+# Let padd see the translated device once, keeping the Bluetooth device for pairing.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Nintendo Wii Remote", ATTRS{id/bustype}=="0005", ATTRS{id/vendor}=="057e", ATTRS{id/product}=="0306|0330", ENV{ID_INPUT_JOYSTICK}="", TAG+="systemd", ENV{SYSTEMD_WANTS}+="microduck-wiimote@%k.service"
