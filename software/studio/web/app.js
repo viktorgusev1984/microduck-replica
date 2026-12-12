@@ -1,5 +1,5 @@
 import { LanguagePicker } from './i18n/language-picker.js';
-import { t as tr } from './i18n/core.js';
+import { getLocale, t as tr } from './i18n/core.js';
 import { ShutdownButton } from './shutdown-button.js';
 // Microduck Studio 前端。不构建：Preact + htm（vendor/preact-htm.module.js）直接在浏览器里跑。
 //
@@ -213,7 +213,7 @@ function EStop({ st, live, open }) {
   // 确认卸力了，之前那句「没发出去 / 超时」就过时了
   useEffect(() => { if (es.state === 'confirmed') setErr(null); }, [es.state]);
   const click = (e) => { e.currentTarget.blur(); fire(); };
-  const note = (text) => (text ? html`<span class="why" role=${err ? 'alert' : undefined}>${text}</span>` : null);
+  const note = (text, detail) => text ? html`<span class="why" title=${detail} role=${err ? 'alert' : undefined}>${text}</span>` : null;
   const fallback = st?.mode === 'commissioning' ? tr('只能关电源') : tr('用手柄 − 或关电源');
   if (!open) {
     // 跟 Studio 的连接断了：按了也发不出去
@@ -228,8 +228,13 @@ function EStop({ st, live, open }) {
         title="上次 Studio 退出时舵机会话开着、这次没接管上：先去舵机页接管总线，才能在总线上卸力">卸力 · 先去舵机页接管</button></span>`;
   }
   if (es.state === 'unavailable') {
-    return html`<span class="estop-wrap">${note(err || tr(es.why) || fallback)}
-      <button class="estop unavailable" onClick=${click}>卸力 · 不一定有效</button></span>`;
+    const compact = getLocale() !== 'zh-CN';
+    const startup = compact && !err && es.why === '主程序还在启动，只能关电源';
+    const reason = err || tr(es.why) || fallback;
+    return html`<span class="estop-wrap">
+      ${startup ? note(tr('启动中，只能关电源'), reason) : note(reason)}
+      <button class="estop unavailable" onClick=${click} title=${tr('卸力 · 不一定有效')}>
+        ${compact ? tr('卸力 · 可能无效') : tr('卸力 · 不一定有效')}</button></span>`;
   }
   if (live && es.state === 'confirmed') {
     return html`<span class="estop-wrap">${note(err)}
@@ -283,7 +288,7 @@ function AutoToggle({ st, open, live }) {
     ${err ? html`<span class="why" role="alert">${tr(err)}</span>` : null}
     <button class="auto-btn" disabled=${!open || !known || inflight} onClick=${click}
       title=${`${AUTO_TIP} · ${word}`} aria-label=${tr`自主模式 · ${word}`}>
-      自主<span class="auto-state"> · ${word}</span>${inflight ? '…' : ''}</button>
+      自主<span class="auto-state"> · ${!supported && getLocale() !== 'zh-CN' ? tr('暂不支持') : word}</span>${inflight ? '…' : ''}</button>
   </span>`;
 }
 
@@ -298,17 +303,19 @@ function TopBar({ duck, st, live, age, open, hideEStop, imu }) {
     : st.mode === 'commissioning' ? (st.posture === 'commissioning' ? tr('标定模式') : tr`标定模式 · ${postureText}`)
     : st.mode === 'motion' && st.posture !== 'absent' && st.posture !== 'servo_session' ? tr`运动模式 · ${postureText}`
     : postureText;
+  const waitingForBus = getLocale() !== 'zh-CN' && st?.mode === 'commissioning' &&
+    st.posture === 'starting' && !calibrationText && st.start_wait?.text === '等待总线设备响应';
   const pct = st?.battery?.pct;
   // 鼠标停在名字上看得到现在的 IP 和几个地址（「更多」页有能复制的那一块）
   const net = st?.net;
   const addrTitle = net?.known ? [`IP ${net.ip_now || tr('不知道')}`, ...(net.urls || []).map((u) => u.url)].join('\n') : undefined;
   return html`<header class="topbar">
-    <${ShutdownButton} api=${api} />
+    <${ShutdownButton} api=${api} compact=${getLocale() !== 'zh-CN'} />
     <div class="duckid">
       <span class="dot" style=${{ background: duck?.color || '#0F7C80' }}></span>
       <span class="name" title=${addrTitle}>${duck?.label || tr('鸭子')}</span>
       ${st?.servo_session ? html`<span class="sv-badge">调舵机中</span>` : null}
-      <span class="meta num">${live ? '' : tr`${Math.round(age / 1000)} 秒前 · `}${modeText}${typeof pct === 'number' ? ` · ${Math.round(pct)}%` : ''}</span>
+      <span class="meta num" title=${waitingForBus ? modeText : undefined}>${live ? '' : tr`${Math.round(age / 1000)} 秒前 · `}${waitingForBus ? tr('标定 · 等待总线响应') : modeText}${typeof pct === 'number' ? ` · ${Math.round(pct)}%` : ''}</span>
     </div>
     <span class="top-acts">
       <${AutoToggle} st=${st} open=${open} live=${live} />

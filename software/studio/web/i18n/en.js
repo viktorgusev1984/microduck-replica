@@ -143,7 +143,7 @@ export default {
   "当前操控: 未知": "Current Control: Unknown",
   "无人": "no one",
   "手柄": "Gamepad",
-  "自主": "Autonomous",
+  "自主": "Auto",
   "控制台": "console",
   "{0}（其他）": "{0} (other)",
   "（暂停）": "(pause)",
@@ -151,7 +151,7 @@ export default {
   "开启": "turn on",
   "关闭": "Close",
   "等待状态": "waiting state",
-  "主程序暂不支持": "main program is not supported yet",
+  "主程序暂不支持": "Not yet supported by the main program",
   "自主模式 · {0}": "Autonomous mode · {0}",
   "IMU 验证中": "Checking IMU",
   "站姿已停稳": "Standing pose is stable",
@@ -6074,5 +6074,9 @@ export default {
   "原地转": "Turn in place",
   "倒地起身": "Fall recovery",
   "走路模型 {0}": "Walking model “{0}”",
-  "· 没加载": "· Not loaded"
+  "· 没加载": "· Not loaded",
+  "启动中，只能关电源": "Starting. Power off only.",
+  "卸力 · 可能无效": "Release torque · may fail",
+  "暂不支持": "unavailable",
+  "标定 · 等待总线响应": "Calibration · Waiting for bus response"
 };

@@ -38,7 +38,13 @@ try {
     if (location.hash || location.search) return;
     function withStartupDiagnostics(event) {
       const msg = JSON.parse(event.data);
-      if (msg.t !== 'tune' && msg.t !== 'pad') return;
+      if (msg.t === 'state' && window.simulateBusWait) {
+        Object.assign(msg, {
+          mode: 'commissioning', posture: 'starting', start_wait: { text: '等待总线设备响应' },
+          estop: { state: 'unavailable', why: '主程序还在启动，只能关电源' },
+          control_features: {}, battery: {},
+        });
+      } else if (msg.t !== 'tune' && msg.t !== 'pad') return;
       if (msg.t === 'tune') {
         msg.ready = true;
         msg.run = {
@@ -88,6 +94,21 @@ try {
   await page.locator('.topbar button.estop').click();
   await page.waitForTimeout(300);
   assert.ok(commands.slice(before).some(command=>command.name==='relax'&&JSON.stringify(command.args)==='{}'));
+  // Long calibration messages used to push the torque button past the viewport.
+  await page.evaluate(() => { window.simulateBusWait = true; });
+  await page.waitForSelector('.topbar .estop.unavailable');
+  assert.match(await page.locator('.topbar .why').getAttribute('title'), /только отключить питание/);
+  assert.match(await page.locator('.topbar .meta').getAttribute('title'), /Ожидание ответа устройств на шине/);
+  for (const width of [1280, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const dimensions = await page.locator('.topbar').evaluate(bar => {
+      const stop = bar.querySelector('button.estop').getBoundingClientRect();
+      return { overflow: bar.scrollWidth - bar.clientWidth, right: stop.right, height: bar.offsetHeight };
+    });
+    assert.ok(dimensions.overflow <= 1 && dimensions.right <= width, JSON.stringify(dimensions));
+    assert.equal(dimensions.height, 56, 'keep the sticky toolbar at its original height');
+  }
+  await page.evaluate(() => { window.simulateBusWait = false; });
   await page.locator('.nav a[href="#/settings"]').click();
   await page.getByRole('combobox',{name:'Язык интерфейса'}).selectOption('zh-CN');
   await page.waitForURL(/lang=zh-CN/);
