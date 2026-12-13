@@ -40,6 +40,7 @@ export function WifiImage({ csrf, blocked, onWriting }) {
   const [available, setAvailable] = useState(false), [slots, setSlots] = useState(null);
   const [file, setFile] = useState(null), [busy, setBusy] = useState(false);
   const [percent, setPercent] = useState(null), [error, setError] = useState('');
+  const [clean, setClean] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const input = useRef(null), lock = useRef(false);
   const base = location.protocol + '//' + location.hostname + ':8445';
@@ -58,7 +59,9 @@ export function WifiImage({ csrf, blocked, onWriting }) {
         await request(base + '/restart', csrf, slots.pending.digest);
         setRestarting(true);
       } else {
-        const result = await request(base + '/' + op, csrf, body, op === 'stage' ? setPercent : null);
+        const path = op === 'stage' && slots?.clean_install && clean ? 'stage-clean'
+          : op === 'activate' && slots.pending.clean ? 'activate-clean' : op;
+        const result = await request(base + '/' + path, csrf, body, op === 'stage' ? setPercent : null);
         if (op === 'stage') {
           setSlots({ ...slots, pending: result });
           setFile(null);
@@ -69,6 +72,7 @@ export function WifiImage({ csrf, blocked, onWriting }) {
       if (op !== 'restart') setSlots(null);
       if (op === 'stage') setFile(null);
     } finally {
+      if (op === 'stage' || op === 'status') setClean(false);
       if (op !== 'status') onWriting(false);
       lock.current = false;
       setBusy(false); setPercent(null);
@@ -112,15 +116,22 @@ export function WifiImage({ csrf, blocked, onWriting }) {
     ${blocked && !locked ? html`<p role="status">${tr('请先检查下方的软件更新状态，等待更新或恢复完成。')}</p>` : null}
     ${slots ? html`<p>${tr('当前分区 {0}，下次启动分区 {1}', slots.active, slots.default)}</p>` : null}
     ${!switching ? html`
+      ${slots?.clean_install ? html`
+        <label><input type="checkbox" data-clean autocomplete="off" disabled=${disabled}
+          checked=${clean} onChange=${event => setClean(event.target.checked)} />
+          ${tr('全新安装，不沿用当前设置')}</label>
+        <p>${clean ? tr('将使用新的设置。重启后连接鸭子热点并设置 Studio 密码，重新配对和标定。旧数据仍保留在 DATA。') : tr('默认保留 Wi-Fi、Studio 密码、配对和兼容的标定。更新后请重新登录。')}</p>` : null}
       <div class="update-actions">
         <input type="file" ref=${input} accept=".duck" style="display:none" onChange=${choose} />
         <button type="button" disabled=${disabled || !slots} onClick=${() => input.current.click()}>${tr('选择 .duck 固件包')}</button>
         <button type="button" class="primary" data-stage disabled=${disabled || !slots || !file}
-          onClick=${() => confirm(tr('确认覆盖分区 {0}？请保持供电并勿关闭本页。', target)) && run('stage', file)}>${tr('上传并校验')}</button>
+          onClick=${() => confirm(clean && slots?.clean_install ? tr('确认在分区 {0} 全新安装？新系统将使用出厂设置。', target)
+            : tr('确认覆盖分区 {0}？请保持供电并勿关闭本页。', target)) && run('stage', file)}>${tr('上传并校验')}</button>
       </div>
       ${file ? html`<p>${file.name} · ${Math.ceil(file.size / 1024 ** 2)} MiB</p>` : null}
       ${percent !== null ? html`<p role="status">${percent < 100 ? tr('正在上传 {0}%', percent) : tr('正在写入并校验，请勿断电。')}</p>
         <progress max="100" value=${percent < 100 ? percent : undefined} />` : null}
+      ${slots?.pending?.clean && !busy ? html`<p><strong>${tr('全新安装，不沿用当前设置')}</strong></p>` : null}
       ${slots?.pending && !busy ? html`<p>${tr('分区 {0} 已校验。系统分区 SHA-256', slots.pending.slot)}<br/><code>${slots.pending.digest}</code></p>` : null}
     ` : null}
     ${error ? html`<p role="alert">${error}</p>` : null}
@@ -128,7 +139,8 @@ export function WifiImage({ csrf, blocked, onWriting }) {
       <div class="update-actions">
         ${!locked ? html`<button type="button" disabled=${busy} onClick=${() => run('status')}>${tr('刷新分区状态')}</button>` : null}
         ${!switching && slots?.pending ? html`<button type="button" data-activate disabled=${disabled || !!file}
-          onClick=${() => confirm(tr('下次从分区 {0} 启动？启动失败不会自动回退。', slots.pending.slot)) && run('activate', slots.pending.digest)}>${tr('选择新系统')}</button>` : null}
+          onClick=${() => confirm(slots.pending.clean ? tr('下次从分区 {0} 启动并使用出厂设置？不会自动回退。', slots.pending.slot)
+            : tr('下次从分区 {0} 启动？启动失败不会自动回退。', slots.pending.slot)) && run('activate', slots.pending.digest)}>${tr('选择新系统')}</button>` : null}
         ${switching && slots.pending ? html`<button type="button" class="primary" data-restart disabled=${disabled}
           onClick=${() => confirm(tr('请确认已停止动作并卸力。现在重启鸭子？')) && run('restart')}>${tr('重启鸭子')}</button>` : null}
       </div>`}

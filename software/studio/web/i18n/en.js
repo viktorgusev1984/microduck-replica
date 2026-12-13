@@ -1,5 +1,10 @@
 // English messages. Keys are original Chinese UI text (gettext-style).
 export default {
+  "全新安装，不沿用当前设置": "Clean install without current settings",
+  "将使用新的设置。重启后连接鸭子热点并设置 Studio 密码，重新配对和标定。旧数据仍保留在 DATA。": "After restarting, connect to the duck’s hotspot, set a Studio password, pair devices and recalibrate. Previous data remains on DATA.",
+  "默认保留 Wi-Fi、Studio 密码、配对和兼容的标定。更新后请重新登录。": "By default, Wi-Fi, the Studio password, pairings and compatible calibration are retained. Sign in again after updating.",
+  "确认在分区 {0} 全新安装？新系统将使用出厂设置。": "Install a clean system with factory settings on slot {0}?",
+  "下次从分区 {0} 启动并使用出厂设置？不会自动回退。": "Boot slot {0} with factory settings? There is no automatic rollback.",
   "十字下": "D-pad down",
   "前滚翻": "Forward roll",
   "踢左脚": "Left kick",
