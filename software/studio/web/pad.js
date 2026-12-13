@@ -227,11 +227,11 @@ function GamepadSvg({ kind, live, seen, ctl, keys, learn, mappingView }) {
   // 能改绑的键：以后端 motion.keys 推来的 does 为准（A / X / LB / RB / 十字下）；没有就按官方默认
   const does = (role) => {
     const row = keys?.[ROLE_BIND[role]];
-    if (row && typeof row.does === 'string' && row.does) return row.does;
+    if (row && typeof row.does === 'string' && row.does) return tr(row.does);
     const skill = DEFAULT_BIND[ROLE_BIND[role]];
     return SKILL_CN[skill] || skill || '';
   };
-  const noteAt = (text, [x, y, anchor = 'middle'], extra) => mappingView ? null : html`<text class=${cx('pd-key-note', extra)} x=${x} y=${y} text-anchor=${anchor} aria-hidden="true">${text}</text>`;
+  const noteAt = (text, [x, y, anchor = 'middle'], extra) => mappingView ? null : html`<text class=${cx('pd-key-note', extra)} x=${x} y=${y} text-anchor=${anchor} aria-hidden="true">${tr(text)}</text>`;
   // 能按的键：role=button + aria-label（键名 + 作用），按下 / 松开交给 ctl；不能按的加 pd-key-off，<title> 写原因（鼠标放上去就看到）
   const act = (r) => {
     if (learn) return { info: { ok: true, does: tr('学习这个输入') }, say: tr`学习 ${k.names[r] || r}`, props: {
@@ -242,7 +242,7 @@ function GamepadSvg({ kind, live, seen, ctl, keys, learn, mappingView }) {
     const info = ctl.info(r);
     const f = FUNC[r];
     const name = f?.name ? f.name() : k.names[r] || r;
-    const say = `${name}：${info.ok ? info.does : info.why}`;
+    const say = `${name}：${tr(info.ok ? info.does : info.why)}`;
     return { info, say, props: {
       role: 'button', 'aria-label': say, 'aria-disabled': info.ok ? 'false' : 'true', 'data-role': r,
       onPointerDown: (e) => ctl.down(r, e), onPointerUp: (e) => ctl.up(r, e), onPointerCancel: (e) => ctl.up(r, e),
@@ -395,7 +395,7 @@ function Legend({ kind, live, bindings, imuHead }) {
   const bound = (f) => {
     const x = f.bind && (bindings || []).find((y) => y.button === f.bind);
     if (!x || !x.overridden) return null;
-    return x.skill ? tr`改成了：${SKILL_CN[x.skill] || x.skill}${x.error ? `（${x.error}）` : ''}` : tr('这个键被关掉了');
+    return x.skill ? tr`改成了：${SKILL_CN[x.skill] || x.skill}${x.error ? `（${tr(x.error)}）` : ''}` : tr('这个键被关掉了');
   };
   // Y：鸭子上 robotd.toml 开了 [pad_imu_head_control]、手柄又有陀螺仪时，实体手柄的 Y 是「头跟着手柄的姿态走」（fork padd:1044-1093）。
   // 浏览器没有手柄的姿态：网页上的 Y 一直是「摇杆管头」（审查三 V18）
@@ -553,7 +553,7 @@ function EStopTest({ pad, op }) {
       ${t.why && running ? html`<p class="pd-small-p">${tr(t.why)}</p>` : null}
       ${t.held_long && running ? html`<div class="banner warn" role="status"><b>Select 按住太久了，快松开</b><span class="more">按满 2 秒鸭子会坐下并关机，这次也不算。</span></div>` : null}
       ${t.state === 'passed' ? html`<div class="pd-result pd-good">✓ 急停测过了：松开 Select 到回读卸力 ${fmtMs(t.ms)}。<br />再按 Start 让它站回来。</div>` : null}
-      ${t.state === 'failed' ? html`<div class="pd-result pd-fail"><b>× 没通过：${tr(t.why || tr('原因不明'))}</b>${t.fix ? html`<br />${t.fix}` : null}</div>` : null}
+      ${t.state === 'failed' ? html`<div class="pd-result pd-fail"><b>× 没通过：${tr(t.why || tr('原因不明'))}</b>${t.fix ? html`<br />${tr(t.fix)}` : null}</div>` : null}
       <div class="pd-btns">
         ${running
           ? html`<button class="btn-light" onClick=${() => op({ op: 'estop_test', action: 'cancel' })}>不测了</button>`
@@ -577,9 +577,9 @@ function DeviceList({ devices, picked, busy, op }) {
   const others = devices.filter((d) => !d.pad);
   const row = (d) => html`<div class=${cx('pd-dev', picked === d.mac && 'pd-sel')} key=${d.mac}>
     ${bars(d.rssi)}
-    <span class="pd-dev-name"><b>${d.name || tr('（还没拿到名字）')}</b><small class="num">${d.mac}${d.kind_label ? ` · ${d.kind_label}` : ''}</small></span>
+    <span class="pd-dev-name"><b>${d.name || tr('（还没拿到名字）')}</b><small class="num">${d.mac}${d.kind_label ? ` · ${tr(d.kind_label)}` : ''}</small></span>
     <span class="pd-tags">
-      ${d.pad ? html`<span class="pd-tag">手柄</span>` : html`<span class="pd-tag pd-gray">${d.why_not || tr('不像手柄')}</span>`}
+      ${d.pad ? html`<span class="pd-tag">手柄</span>` : html`<span class="pd-tag pd-gray">${tr(d.why_not) || tr('不像手柄')}</span>`}
       ${d.paired ? html`<span class="pd-tag pd-gray">配过</span>` : null}
       ${d.connected ? html`<span class="pd-tag pd-gray">连着</span>` : null}
     </span>
@@ -619,7 +619,7 @@ function Wizard({ w, op, kind, setKind, onClose }) {
       ` : html`
       <ol class="pd-steps">${steps.map((s) => html`<li class=${'pd-s-' + s.state}>
         <span class="pd-mark">${STEP_ICON[s.state] || ''}</span>
-        <span>${tr(s.label)}${s.note ? html`<small>${s.note}</small>` : null}</span></li>`)}</ol>
+        <span>${tr(s.label)}${s.note ? html`<small>${tr(s.note)}</small>` : null}</span></li>`)}</ol>
       ${w.phase === 'scan' || w.phase === 'pick' ? html`<${DeviceList} devices=${w.devices || []} picked=${w.picked} busy=${busy} op=${op} />` : null}
       ${err ? html`<div class="pd-err" role="alert">
         <b>${tr(err.msg)}</b>
@@ -863,7 +863,7 @@ function useVpad({ pad, st, link }) {
     if (s.op === 'stand' && typeof tilt === 'number' && tilt > 30
       && !window.confirm(tr`它现在是躺着的（倾斜 ${Math.round(tilt)}°）。站起来时腿会突然用力：确定托好了吗？`)) { unpress('start'); return; }
     const r = await cmd({ op: 'start', expect: s.op, src: 'svg' }, 10000);
-    if (S.alive) say(r.ok ? `✓ Start → ${s.label}${r.data?.reason ? `：${r.data.reason}` : ''}` : (r.reason || r.error || tr('没成功')), !r.ok);
+    if (S.alive) say(r.ok ? `✓ Start → ${tr(s.label)}${r.data?.reason ? `：${tr(r.data.reason)}` : ''}` : (r.reason || r.error || tr('没成功')), !r.ok);
   };
   // 十字右：照官方按一下就发（主程序先全身卸力），这边跟 Select 一样先全部松开
   const rebootKey = async () => {
@@ -882,7 +882,7 @@ function useVpad({ pad, st, link }) {
       const r = await cmd({ op: 'drive_mode', expect: target, src: 'svg' }, 10000);
       if (!S.alive) return;
       if (!r.ok) { say(r.reason || r.error || tr('没成功')); return; }
-      say(r.data?.reason ? `✓ ${r.data.reason}` : tr`✓ 切到${DRIVE_CN[target]}：它会叫${target === 'roller' ? tr('两') : tr('一')}声、回站姿再换`, false);
+      say(r.data?.reason ? `✓ ${tr(r.data.reason)}` : tr`✓ 切到${DRIVE_CN[target]}：它会叫${target === 'roller' ? tr('两') : tr('一')}声、回站姿再换`, false);
     }, DRIVE_HOLD_MS);
   };
   const oneShot = async (role) => {
@@ -906,7 +906,7 @@ function useVpad({ pad, st, link }) {
       const s = mm.start;
       if (!s || S.mirror) return { ok: false, why: whyNot() };
       if (S.locked && s.op !== 'walk_stop') return { ok: false, why: whyNot() };   // 「停下（站好）」谁都能按
-      return s.ok ? { ok: true, does: tr`现在按：${s.label}` } : { ok: false, why: s.why };
+      return s.ok ? { ok: true, does: tr`现在按：${tr(s.label)}` } : { ok: false, why: s.why };
     }
     if (!S.usable) return { ok: false, why: whyNot() };
     if (role === 'du') {
@@ -1048,7 +1048,7 @@ function useVpad({ pad, st, link }) {
   useEffect(() => {
     const sm = v.mode;
     if (!sm || sm === S.mode || performance.now() - S.modeAt < MODE_GRACE_MS) return;
-    adopt(sm, v.mode_exit ? tr`退出了${MODE_CN[S.mode]}：${v.mode_exit.why}` : null);
+    adopt(sm, v.mode_exit ? tr`退出了${MODE_CN[S.mode]}：${tr(v.mode_exit.why)}` : null);
   });
   useEffect(() => {
     if (!msg) return undefined;
@@ -1196,11 +1196,11 @@ function Remote({ st, pad, link, vp }) {
     return xs.length && xs.every((x) => !x.ok && x.why === xs[0].why) ? xs[0].why : null;
   };
   const skWhy = common(m.skills), actWhy = common(m.actions), comboWhy = common(m.combos);
-  const why = (text) => (text ? html`<p class="pd-small-p pd-why">${text}</p>` : null);
+  const why = (text) => (text ? html`<p class="pd-small-p pd-why">${tr(text)}</p>` : null);
   return html`<section class="board pd-card pd-remote" id="pd-remote" tabIndex="-1">
     <div class="pd-card-h">
       <h3>遥控</h3>
-      <span class="pd-pose">现在：<b>${m.posture_cn || '—'}</b></span>
+      <span class="pd-pose">现在：<b>${tr(m.posture_cn) || '—'}</b></span>
       <span class="sv-spacer"></span>
       ${d ? html`<span class=${cx('pd-tag', !d.mine && 'pd-warn')}>${d.mine ? tr('这个页面在遥控') : tr`${d.by || tr('另一个页面')}正在遥控`}</span>` : null}
       ${locked ? html`<button class="btn-light" onClick=${takeOver}>接管</button>` : null}
@@ -1211,7 +1211,7 @@ function Remote({ st, pad, link, vp }) {
     <p class="pd-small-p pd-leave-note">滚出这一块、切到别的页，按着的摇杆和动作都会马上松开。</p>
     ${err ? html`<div class="banner bad" role="alert"><b>${tr(err)}</b><a href="#" onClick=${(e) => { e.preventDefault(); setErr(null); }}>知道了</a></div>` : null}
     ${locked ? html`<div class="banner warn" role="status"><b>${d.by || tr('另一个页面')}正在推摇杆 / 做动作</b><span class="more">同一时间只让一个页面开，免得两边抢。它松手 6 秒后这里就能用；急着用就点「接管」。「停下（站好）」、图上的 Select（卸力）随时能点。</span></div>` : null}
-    ${v.pad_unknown ? html`<div class="banner warn" role="status"><b>认不出有没有实体手柄</b><span class="more">${v.pad_unknown}。如果手柄其实连着，图上的摇杆会被它盖掉。</span></div>` : null}
+    ${v.pad_unknown ? html`<div class="banner warn" role="status"><b>认不出有没有实体手柄</b><span class="more">${tr(v.pad_unknown)}。如果手柄其实连着，图上的摇杆会被它盖掉。</span></div>` : null}
     ${mirror ? html`<div class="banner warn" role="status"><b>实体手柄连着：上面的手柄图跟着它动，只显示、不发指令</b><span class="more">这样不会跟手柄抢。站起来、开始走、坐下、技能、叫一声照常能点；图上的 Select 照样能卸力。</span></div>` : null}
 
     <div class="pd-sec">
@@ -1229,9 +1229,9 @@ function Remote({ st, pad, link, vp }) {
       ${why(skWhy)}
       <div class="pd-acts">
         ${(m.skills || []).map((s) => html`<button class=${cx('pd-act', physSkill(s.name) && 'pd-lit')} disabled=${!s.ok || locked}
-          title=${s.ok ? `robot.do ${s.name}` : s.why} onClick=${() => op({ op: 'skill', name: s.name })}>
+          title=${s.ok ? `robot.do ${s.name}` : tr(s.why)} onClick=${() => op({ op: 'skill', name: s.name })}>
           <b>${tr(s.label)}</b><small>${tr(s.ok || skWhy ? '' : s.why)}</small></button>`)}
-        ${!(m.skills || []).length ? html`<p class="pd-small-p">${m.skills_why || tr('这只鸭子没配技能')}</p>` : null}
+        ${!(m.skills || []).length ? html`<p class="pd-small-p">${tr(m.skills_why) || tr('这只鸭子没配技能')}</p>` : null}
       </div>
       <div class="pd-sec-h">叫一声</div>
       <div class="pd-acts pd-sounds">
@@ -1250,7 +1250,7 @@ function Remote({ st, pad, link, vp }) {
         ${(m.combos || []).map((a) => html`<${HoldButton} key=${a.id} item=${a} link=${link} onErr=${setErr} locked=${locked} quiet=${!!comboWhy} />`)}
       </div>
       ${m.running ? html`<p class="pd-small-p">正在做「${m.running.name}」：第 ${m.running.step + 1} / ${m.running.steps} 步${m.running.by ? `（${m.running.by}）` : ''}</p>`
-        : la ? html`<p class=${cx('pd-small-p', !la.ok && 'pd-bad-t')}>「${la.name}」${la.result}</p>` : null}
+        : la ? html`<p class=${cx('pd-small-p', !la.ok && 'pd-bad-t')}>「${la.name}」${tr(la.result)}</p>` : null}
       <p class="pd-small-p">自己编组合动作：下一版加编辑界面（编好的存在鸭子的 state 目录里）。</p>
     </div>
     <p class="pd-small-p">安全：按住才动。松手、滚出手柄这一块、切到别的页、窗口失焦、页面转到后台都会马上停（头、身体也回正）；网页断了，鸭子 0.5 秒收不到指令也会自己停。同一时间只有一个页面能遥控。手机上从手柄图的空白处、按钮上起手往下刷是在滚页面，不会让鸭子动。</p>

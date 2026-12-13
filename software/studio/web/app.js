@@ -1,5 +1,5 @@
 import { LanguagePicker } from './i18n/language-picker.js';
-import { t as tr } from './i18n/core.js';
+import { getLocale, t as tr } from './i18n/core.js';
 import { ShutdownButton } from './shutdown-button.js';
 // Microduck Studio 前端。不构建：Preact + htm（vendor/preact-htm.module.js）直接在浏览器里跑。
 //
@@ -194,7 +194,7 @@ function EStop({ st, live, open }) {
     if (performance.now() - sentAt < 200) return;           // 按住空格自动重复：最多每秒 5 次
     setSentAt(performance.now()); setErr(null);
     const r = await link.cmd('relax', {}, 7000);       // 后端最坏 3 + 0.1 + 3 秒
-    if (!r.ok) setErr(r.reason || r.error || tr('没发出去'));
+    if (!r.ok) setErr(tr(r.reason || r.error) || tr('没发出去'));
   }, [sentAt]);
 
   useEffect(() => {
@@ -213,7 +213,7 @@ function EStop({ st, live, open }) {
   // 确认卸力了，之前那句「没发出去 / 超时」就过时了
   useEffect(() => { if (es.state === 'confirmed') setErr(null); }, [es.state]);
   const click = (e) => { e.currentTarget.blur(); fire(); };
-  const note = (text) => (text ? html`<span class="why" role=${err ? 'alert' : undefined}>${text}</span>` : null);
+  const note = (text, detail) => text ? html`<span class="why" title=${detail} role=${err ? 'alert' : undefined}>${text}</span>` : null;
   const fallback = st?.mode === 'commissioning' ? tr('只能关电源') : tr('用手柄 − 或关电源');
   if (!open) {
     // 跟 Studio 的连接断了：按了也发不出去
@@ -228,8 +228,13 @@ function EStop({ st, live, open }) {
         title="上次 Studio 退出时舵机会话开着、这次没接管上：先去舵机页接管总线，才能在总线上卸力">卸力 · 先去舵机页接管</button></span>`;
   }
   if (es.state === 'unavailable') {
-    return html`<span class="estop-wrap">${note(err || es.why || fallback)}
-      <button class="estop unavailable" onClick=${click}>卸力 · 不一定有效</button></span>`;
+    const compact = getLocale() !== 'zh-CN';
+    const startup = compact && !err && es.why === '主程序还在启动，只能关电源';
+    const reason = err || tr(es.why) || fallback;
+    return html`<span class="estop-wrap">
+      ${startup ? note(tr('启动中，只能关电源'), reason) : note(reason)}
+      <button class="estop unavailable" onClick=${click} title=${tr('卸力 · 不一定有效')}>
+        ${compact ? tr('卸力 · 可能无效') : tr('卸力 · 不一定有效')}</button></span>`;
   }
   if (live && es.state === 'confirmed') {
     return html`<span class="estop-wrap">${note(err)}
@@ -273,7 +278,7 @@ function AutoToggle({ st, open, live }) {
     setInflight(true); setErr(null); setAsked(next);
     const r = await link.cmd('autonomous', { on: next }, 5000);
     setInflight(false);
-    if (!r.ok) setErr(r.reason || r.error || tr('没发出去'));
+    if (!r.ok) setErr(tr(r.reason || r.error) || tr('没发出去'));
   }, [open, known, inflight, on]);
   const word = known ? (on ? tr('开启') : tr('关闭')) : (supported ? tr('等待状态') : tr('主程序暂不支持'));
   const light = !supported ? '' : ((!open || !live || st?.autonomous == null) ? ' unk' : (on ? ' on' : ''));
@@ -283,7 +288,7 @@ function AutoToggle({ st, open, live }) {
     ${err ? html`<span class="why" role="alert">${tr(err)}</span>` : null}
     <button class="auto-btn" disabled=${!open || !known || inflight} onClick=${click}
       title=${`${AUTO_TIP} · ${word}`} aria-label=${tr`自主模式 · ${word}`}>
-      自主<span class="auto-state"> · ${word}</span>${inflight ? '…' : ''}</button>
+      自主<span class="auto-state"> · ${!supported && getLocale() !== 'zh-CN' ? tr('暂不支持') : word}</span>${inflight ? '…' : ''}</button>
   </span>`;
 }
 
@@ -292,23 +297,25 @@ function TopBar({ duck, st, live, age, open, hideEStop, imu }) {
   // 连续报启动阶段超过 30 秒（Studio 从这次连上算）：写「一直报启动中」（10-20 真机：旧 fork 的标定模式永远报 configuring_bus）
   const calibrationText = live && imu?.job?.phase === 'verify' ? tr('IMU 验证中')
     : live && st?.posture === 'homing' && imu?.coarse_sampling?.hold_ready ? tr('站姿已停稳') : null;
-  const postureText = st ? (calibrationText || { starting: st.start_wait?.text || (st.starting_long ? tr('一直报启动中') : tr('启动中')), absent: tr('主程序没在跑'), homing: tr('在站起来'),
+  const postureText = st ? (calibrationText || { starting: tr(st.start_wait?.text) || (st.starting_long ? tr('一直报启动中') : tr('启动中')), absent: tr('主程序没在跑'), homing: tr('在站起来'),
     servo_session: tr('调舵机中') }[st.posture] || WAS[st.posture] || tr('状态不明')) : null;
   const modeText = !st ? tr('连接中')
     : st.mode === 'commissioning' ? (st.posture === 'commissioning' ? tr('标定模式') : tr`标定模式 · ${postureText}`)
     : st.mode === 'motion' && st.posture !== 'absent' && st.posture !== 'servo_session' ? tr`运动模式 · ${postureText}`
     : postureText;
+  const waitingForBus = getLocale() !== 'zh-CN' && st?.mode === 'commissioning' &&
+    st.posture === 'starting' && !calibrationText && st.start_wait?.text === '等待总线设备响应';
   const pct = st?.battery?.pct;
   // 鼠标停在名字上看得到现在的 IP 和几个地址（「更多」页有能复制的那一块）
   const net = st?.net;
   const addrTitle = net?.known ? [`IP ${net.ip_now || tr('不知道')}`, ...(net.urls || []).map((u) => u.url)].join('\n') : undefined;
   return html`<header class="topbar">
-    <${ShutdownButton} api=${api} />
+    <${ShutdownButton} api=${api} compact=${getLocale() !== 'zh-CN'} />
     <div class="duckid">
       <span class="dot" style=${{ background: duck?.color || '#0F7C80' }}></span>
       <span class="name" title=${addrTitle}>${duck?.label || tr('鸭子')}</span>
       ${st?.servo_session ? html`<span class="sv-badge">调舵机中</span>` : null}
-      <span class="meta num">${live ? '' : tr`${Math.round(age / 1000)} 秒前 · `}${modeText}${typeof pct === 'number' ? ` · ${Math.round(pct)}%` : ''}</span>
+      <span class="meta num" title=${waitingForBus ? modeText : undefined}>${live ? '' : tr`${Math.round(age / 1000)} 秒前 · `}${waitingForBus ? tr('标定 · 等待总线响应') : modeText}${typeof pct === 'number' ? ` · ${Math.round(pct)}%` : ''}</span>
     </div>
     <span class="top-acts">
       <${AutoToggle} st=${st} open=${open} live=${live} />
@@ -331,7 +338,7 @@ function ServoBar({ st, onServos }) {
       <b>调舵机中 · ${ss.holding ?? '?'} 颗保持着${unk} · 主程序停着（手柄、遥控、站走都不能用）</b>
       <span class="sb-acts"><a href="#/servos">回舵机页</a><${HandBackButton} link=${link} /></span>
       <span class="more sb-more">${ss.restored ? tr('Studio 重启过，接着上次的会话管着。') : ''}急停用顶上红按钮或空格（手柄 Select 这时不管用）；别手动起 robotd，先点「交还主程序」</span>
-      ${st.servo_marker_error ? html`<span class="more sb-more">${st.servo_marker_error}</span>` : null}</div>`;
+      ${st.servo_marker_error ? html`<span class="more sb-more">${tr(st.servo_marker_error)}</span>` : null}</div>`;
   }
   // 会话期间主程序被手动起来了（审查 D9）：它起来就把舵机全部松开、还跟 Studio 抢串口；Studio 已经关了总线（没写舵机）
   if (st?.servo_conflict_s != null) {
@@ -342,18 +349,18 @@ function ServoBar({ st, onServos }) {
   if (st?.servo_orphan) {
     return html`<div class="banner bad servo-bar" role="alert"><b>上次退出时可能还有舵机保持着，去舵机页接管后才能卸力</b>
       ${onServos ? null : html`<a href="#/servos">去舵机页接管</a>`}
-      <span class="more sb-more">Studio 重启时没接管上${tr(st.servo_orphan.why ? `（${st.servo_orphan.why}）` : '')}；急的话关电源</span></div>`;
+      <span class="more sb-more">Studio 重启时没接管上${tr(st.servo_orphan.why ? `（${tr(st.servo_orphan.why)}）` : '')}；急的话关电源</span></div>`;
   }
   // 交还了、主程序还没连上：一直提示到主程序连上为止（后端连上后清掉，不再 10 分钟自己消失：审查 D12）
   if (st?.servo_handback_s != null) {
     if (st.servo_giveback_error) {
       return html`<div class="banner bad servo-bar" role="alert"><b>已交还，但主程序没起来</b>
-        <span class="more sb-more">${st.servo_giveback_error}${st.servo_giveback_hint ? `：${st.servo_giveback_hint}` : ''}</span></div>`;
+        <span class="more sb-more">${tr(st.servo_giveback_error)}${st.servo_giveback_hint ? `：${tr(st.servo_giveback_hint)}` : ''}</span></div>`;
     }
     return html`<div class="banner warn servo-bar" role="status"><b>已交还。</b>
       ${st.servo_helper ? html`<span class="more">正在把主程序起回来…</span>`
         : html`<span class="more">主程序连上以后这条就收起。一直没连上（主程序是手动停的）就在鸭子上起来：<code>sudo systemctl start robotd</code></span>`}
-      ${st.servo_handback_note ? html`<span class="more sb-more">${st.servo_handback_note}</span>` : null}</div>`;
+      ${st.servo_handback_note ? html`<span class="more sb-more">${tr(st.servo_handback_note)}</span>` : null}</div>`;
   }
   return null;
 }
@@ -375,10 +382,10 @@ function stageCopy(st, live, name, age) {
       // 连续报启动阶段超过 30 秒：不再说「通常 10 秒内完成」，给「去日志页」（10-20 真机：旧 fork 的标定模式永远报 configuring_bus）
       if (st.starting_long) {
         return { h: tr('主程序一直报「启动中」'), act: { href: '#/logs', label: tr('去日志页') },
-          sub: st.start_error ? tr`已经 ${st.starting_s} 秒了，卡在：${st.start_error}。去日志页看主程序最后说了什么。`
+          sub: st.start_error ? tr`已经 ${st.starting_s} 秒了，卡在：${tr(st.start_error)}。去日志页看主程序最后说了什么。`
             : tr`已经 ${st.starting_s} 秒了。主程序可能其实起来了、只是状态没更新（旧版主程序的毛病），也可能卡在启动：去日志页看主程序最后说了什么。` };
       }
-      return { h: tr('主程序正在启动'), sub: st.start_error ? tr`卡在：${st.start_error}` : tr('通常 10 秒内完成。') };
+      return { h: tr('主程序正在启动'), sub: st.start_error ? tr`卡在：${tr(st.start_error)}` : tr('通常 10 秒内完成。') };
     case 'commissioning': return { h: tr('标定模式'), sub: tr('出厂第一次：先粗校 IMU、再一键中位，第 3 步写进主程序会自动切到运动模式。') };
     case 'limp': return { h: tr`${name}软着`, sub: tr('双手托起它，往下滑到「遥控」点「站起来」（或者按手柄 +）。') };
     case 'homing': return { h: tr('正在站起来…'), sub: tr('扶着它，别松手。') };
@@ -443,7 +450,7 @@ function Stage({ st, live, age, name }) {
 // ≥ 80 °C 橙（带回差，77 °C 以下才收），读不到写「—」加原因。我们的 80 °C 是自己定的，所以只用橙色、不当成错误
 function boardCell(cpu) {
   const mhz = (k) => (typeof k === 'number' ? Math.round(k / 1000) : '?');
-  if (typeof cpu?.c !== 'number') return { big: '—', small: cpu?.why || tr('读不到'), kind: null };
+  if (typeof cpu?.c !== 'number') return { big: '—', small: tr(cpu?.why) || tr('读不到'), kind: null };
   const studio = cpu.src === 'studio' ? tr(' · Studio 自己读的') : '';
   if (cpu.throttled) return { big: Math.round(cpu.c), small: tr`降频了：${mhz(cpu.khz)} / ${mhz(cpu.max_khz)} MHz${studio}`, kind: 'bad' };
   if (cpu.hot) return { big: Math.round(cpu.c), small: tr`有点热（80 °C 起提醒）${studio}`, kind: 'warn' };
@@ -635,14 +642,14 @@ function Onboard({ st, live }) {
   const markBtn = (row, kind, label, cls) => {
     const ask = (row.mark || {})[kind]?.ask || (frozen ? fa[kind] : null);
     const args = { op: kind, step: row.key };
-    return ask ? html`<${TwoStep} label=${label} ask=${ask} cls=${'btn-light ' + cls} askCls="btn-light onb-skip-arm"
+    return ask ? html`<${TwoStep} label=${label} ask=${tr(ask)} cls=${'btn-light ' + cls} askCls="btn-light onb-skip-arm"
         onConfirm=${() => op({ ...args, confirmed: true })} />`
       : html`<button class=${'btn-light ' + cls} onClick=${() => op(args)}>${label}</button>`;
   };
   const undoBtn = (row) => {
     const args = { op: row.marked === 'skip' ? 'unskip' : 'undone', step: row.key };
     const label = row.marked === 'skip' ? tr('取消跳过') : tr('取消');
-    return frozen ? html`<${TwoStep} label=${label} ask=${fa.undo || tr('确定取消？')} cls="btn-light onb-unskip" askCls="btn-light onb-skip-arm"
+    return frozen ? html`<${TwoStep} label=${label} ask=${tr(fa.undo) || tr('确定取消？')} cls="btn-light onb-unskip" askCls="btn-light onb-skip-arm"
         onConfirm=${() => op({ ...args, confirmed: true })} />`
       : html`<button class="btn-light onb-unskip" onClick=${() => op(args)}>${label}</button>`;
   };
@@ -704,7 +711,7 @@ function Onboard({ st, live }) {
               ${job && job.phase === 'running' ? html`<div class="onb-commit-job" role="status"><span class="onb-spin">⋯</span>${tr(job.msg || tr('在写…'))}</div>` : null}
               ${job && job.phase !== 'running' && job.reason ? html`<div class=${'onb-commit-msg ' + (job.ok ? 'ok' : 'bad')}>${tr(job.reason)}</div>` : null}
               ${cprev ? html`<div class="onb-preview">
-                <div class="onb-preview-imu"><b>IMU</b> ${tr(cprev.imu?.label || '')} · ${tr(cprev.imu?.text || '')}${cprev.imu?.default ? tr`（按默认装法写：${cprev.imu.default}）` : ''}</div>
+                <div class="onb-preview-imu"><b>IMU</b> ${tr(cprev.imu?.label || '')} · ${tr(cprev.imu?.text || '')}${cprev.imu?.default ? tr`（按默认装法写：${tr(cprev.imu.default)}）` : ''}</div>
                 <table class="onb-preview-table"><thead><tr><th>关节</th><th>中位</th><th>方向</th><th>限位</th></tr></thead><tbody>
                   ${(cprev.joints || []).map((j) => html`<tr><td>${tr(j.cn) || j.name}</td><td class="num">${j.zero_raw}</td><td>${j.direction > 0 ? '+1' : '−1'}</td><td class="num">${j.min_deg == null ? tr("未设置") : `${j.min_deg}° ~ ${j.max_deg}°`}</td></tr>`)}
                 </tbody></table>
@@ -781,12 +788,12 @@ function Logs() {
   const shown = items.filter((e) => (!onlyBad || e.level !== 'info') && (!cat || e.cat === cat));
   const cats = [...new Set(items.map((e) => e.cat))];
   const copy = () => navigator.clipboard && navigator.clipboard.writeText(shown.map((e) =>
-    `${e.t} [${e.cat}]${e.level === 'info' ? '' : `[${e.level}]`} ${e.msg}${e.step ? ` · ${e.level === 'info' ? tr('步骤') : tr('卡在')}：${e.step}` : ''}${e.raw ? tr` · 原文：${e.raw}` : ''}${e.hint ? tr` · 建议：${e.hint}` : ''}`).join('\n'));
+    `${e.t} [${tr(e.cat)}]${e.level === 'info' ? '' : `[${e.level}]`} ${tr(e.msg)}${e.step ? ` · ${e.level === 'info' ? tr('步骤') : tr('卡在')}：${tr(e.step)}` : ''}${e.raw ? tr` · 原文：${e.raw}` : ''}${e.hint ? tr` · 建议：${tr(e.hint)}` : ''}`).join('\n'));
   return html`<div style="display:flex;flex-direction:column;gap:12px">
     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
       <h1 style="margin:0;font-size:28px;font-weight:600;flex:1">日志</h1>
       <select value=${cat} onChange=${(e) => setCat(e.target.value)} aria-label="按分类看">
-        <option value="">全部分类</option>${cats.map((c) => html`<option value=${c}>${c}</option>`)}
+        <option value="">全部分类</option>${cats.map((c) => html`<option value=${c}>${tr(c)}</option>`)}
       </select>
       <label style="font-size:14px"><input type="checkbox" checked=${onlyBad} onChange=${(e) => setOnlyBad(e.target.checked)} /> 只看警告和错误</label>
       <button onClick=${copy} style="height:34px;padding:0 14px;border:0;border-radius:999px;background:#E5E5EA">复制</button>
@@ -794,10 +801,10 @@ function Logs() {
     </div>
     <div class="board" style="padding:8px 16px;font-size:14px;line-height:1.7">
       ${shown.length ? shown.slice().reverse().map((e) => html`<div key=${e.n} style="padding:4px 0;border-top:1px solid var(--line)">
-        <span class="num" style="color:var(--text-2)">${e.t}</span> <span style="color:var(--text-2)">[${e.cat}]</span>
+        <span class="num" style="color:var(--text-2)">${e.t}</span> <span style="color:var(--text-2)">[${tr(e.cat)}]</span>
         ${e.level === 'warn' ? html` <${Badge} kind="warn" />` : e.level === 'error' ? html` <${Badge} kind="bad" />` : ''} ${tr(e.msg)}
         ${e.step || e.raw || e.hint ? html`<div style="font-size:13px;color:var(--text-2)">
-          ${e.step ? html`${e.level === 'info' ? tr('步骤') : tr('卡在')}：${e.step}　` : ''}${e.raw ? html`原文：${e.raw}　` : ''}${e.hint ? html`建议：${tr(e.hint)}` : ''}</div>` : null}
+          ${e.step ? html`${e.level === 'info' ? tr('步骤') : tr('卡在')}：${tr(e.step)}　` : ''}${e.raw ? html`原文：${e.raw}　` : ''}${e.hint ? html`建议：${tr(e.hint)}` : ''}</div>` : null}
       </div>`) : html`<div style="color:var(--text-2)">还没有日志。</div>`}
     </div>
   </div>`;
@@ -832,6 +839,7 @@ function Settings({ st, tune }) {
   const pick = (x) => { setV(x); applyStage(x); try { localStorage.setItem('studio.stage', x); } catch { /* 隐私模式 */ } };
   return html`<div style="display:flex;flex-direction:column;gap:16px;max-width:640px">
     <h1 style="margin:0;font-size:28px;font-weight:600">设置</h1>
+    <section class="board language-settings"><${LanguagePicker} /></section>
     <${AiSshEntry} />
     <${UpdateSettings} api=${api} csrf=${csrf} />
     <${AiSettings} api=${api} />
@@ -1068,6 +1076,7 @@ function Login({ onDone, duck, noPassword }) {
   };
   return html`<form class="login board" onSubmit=${submit} autocomplete="on">
     <h1>${duck?.label || 'Microduck Studio'}</h1>
+    <${LanguagePicker} />
     <input type="text" name="username" autocomplete="username" value="admin" hidden readOnly />
     <label>管理员密码
       <input type="password" name="password" autocomplete="current-password" value=${pw} onInput=${(e) => setPw(e.target.value)} required autoFocus />
@@ -1094,4 +1103,4 @@ function App() {
   return html`<${Main} duck=${sess.duck} />`;
 }
 
-render(html`<div class="language-bar"><${LanguagePicker} /></div><${App} />`, document.getElementById('app'));
+render(html`<${App} />`, document.getElementById('app'));
