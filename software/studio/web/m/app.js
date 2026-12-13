@@ -83,10 +83,11 @@ function Login({ onDone }) {
     setBusy(true); setErr(null);
     const r = await login(pw, true);
     setBusy(false);
-    if (r.ok) onDone(); else setErr(r.error);
+    if (r.ok) onDone(); else setErr(tr(r.error));
   };
   return html`<form class="m-login" onSubmit=${submit}>
     <h1>登录这只鸭子</h1>
+    <${LanguagePicker} />
     <p>它设了网页密码。输一次，这台手机会记 30 天。</p>
     <input type="password" inputmode="text" autocomplete="current-password" placeholder="网页密码"
       value=${pw} onInput=${(e) => setPw(e.currentTarget.value)} autoFocus />
@@ -112,7 +113,7 @@ function App() {
   const toastTimer = useRef(null);
 
   const say = useCallback((text, bad = false) => {
-    setToast({ text, bad });
+    setToast({ text: bad ? tr(text) : text, bad });
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), bad ? 3600 : 2200);
   }, []);
@@ -227,7 +228,7 @@ function App() {
   </div>`;
 }
 
-render(html`<div class="language-bar"><${LanguagePicker} /></div><${App} />`, document.getElementById('app'));
+render(html`<${App} />`, document.getElementById('app'));
 
 // 手机上按返回键是改 hash，不刷新页面，这里不用再管
 window.addEventListener('unhandledrejection', (e) => { console.warn(tr('未处理的异步错误'), e.reason); });
