@@ -91,6 +91,22 @@ test('legacy server messages preserve inserted values and do not mutate payloads
   setLocale('zh-CN');
 });
 
+test('emergency stop checks explain why robotd is unavailable and preserve the mode name', () => {
+  const reasons = [
+    '在调舵机：主程序按计划停着', '主程序 robotd 没在跑', 'Studio 没收到主程序的回读',
+    '读不到主程序的状态', '主程序还在启动', '调试模式：Select 不经过主程序',
+  ];
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const reason of reasons) assert.doesNotMatch(t(reason), /\p{Script=Han}/u);
+    assert.match(t('调试模式：Select 不经过主程序'), /Select/);
+    assert.match(t('主程序在 idle 模式'), /idle/);
+    assert.doesNotMatch(t('主程序在 idle 模式'), /\p{Script=Han}/u);
+  }
+  setLocale('zh-CN');
+  for (const reason of reasons) assert.equal(t(reason), reason);
+});
+
 test('catalog punctuation is text rather than HTM markup', () => {
   setLocale('ru');
   const saved=ru['设置'];
@@ -102,4 +118,195 @@ test('catalog punctuation is text rather than HTM markup', () => {
     assert.equal(node.props.children,ru['设置']);
     assert.equal(node.props.onClick,undefined);
   } finally { ru['设置']=saved; setLocale('zh-CN'); }
+});
+
+test('onboarding translates nested checks without interpreting names as messages', () => {
+  const sources = [
+    '还没真按一次 Select 测过（现在测不了：手柄连着：还没配手柄）。只用网页的话：空格就是急停，跟顶上红按钮同一条路，不用测；可以跳过这步',
+    '还没真按一次 Select 测过（现在测不了：主程序在跑（运动模式）：主程序在 idle 模式）',
+    '测过，但现在急停不管用：padd 在跑（它把手柄的键转给主程序）：padd 现在是 inactive',
+    '现在测不了：手柄连着 这一条没通过（配过的手柄都没开）',
+  ];
+  try {
+    for (const locale of ['ru', 'en']) {
+      setLocale(locale);
+      for (const source of sources) assert.doesNotMatch(t(source), /\p{Script=Han}/u);
+      assert.match(t(sources[0]), /Select/);
+      assert.match(t(sources[1]), /idle/);
+      assert.match(t(sources[2]), /inactive/);
+      assert.ok(t('删除「手柄连着：还没配手柄」？').includes('手柄连着：还没配手柄'));
+    }
+  } finally { setLocale('zh-CN'); }
+  for (const source of sources) assert.equal(t(source), source);
+});
+
+test('both catalogs cover system messages and keep hardware parameters intact', () => {
+  const messages = [
+    ['ToF 服务未在线：[Errno 2] No such file or directory', '[Errno 2]'],
+    ['语音蓝牙操作未完成：org.bluez.Error.Failed', 'org.bluez.Error.Failed'],
+    ['Studio 0.1.0-dev 启动 · Python 3.13.7 · duck-demo', 'duck-demo'],
+    ['电量估算起步：走路中 7.54 V（负载电压，偏低） → 约 41%', '41%'],
+    ['页面连上（手机 192.0.2.12，现在 2 个）', '192.0.2.12'],
+    ['现在的配套驱动（control.43）上东张西望一直开着、关不掉：在「设置 → 配套驱动」装新版（control.69）后默认关', 'control.43'],
+  ];
+  try {
+    for (const locale of ['ru', 'en']) {
+      setLocale(locale);
+      for (const [source, detail] of messages) {
+        assert.doesNotMatch(t(source), /\p{Script=Han}/u);
+        assert.ok(t(source).includes(detail), source);
+      }
+    }
+  } finally { setLocale('zh-CN'); }
+});
+
+test('maintenance and battery messages localize nested labels but preserve filenames and readings', () => {
+  const examples = [
+    ['维护操作失败，请检查备份格式或服务日志', 'журнал службы', 'service log'],
+    ['2s 锂电（NP-F550 等）', 'аккумулятор 2S', '2S Li-ion battery'],
+    ['台架电源，不算电量', 'заряд не рассчитывается', 'no charge estimate'],
+    ['主程序报的电池电压（站着 / 坐着，2 分钟前）：7.62 V（校准 +0.10 V）→ 每芯 3.81 V → 约 60%', '2 мин назад', '2 min ago'],
+    ['负载电压线要在 6.6–7.4 之间（收到 7.8）', '7.8', '7.8'],
+    ['连续 30 秒低于 6.9 V；先停下、坐下，准备充电。主程序配置里开着「没电自动坐下关机」：10 秒平均降到 6.6 V 它会坐下关机', 'к зарядке', 'charge the battery'],
+  ];
+  try {
+    for (const locale of ['ru', 'en', 'zh-CN']) {
+      setLocale(locale);
+      for (const [source, russian, english] of examples) {
+        const text = t(source);
+        if (locale === 'zh-CN') assert.equal(text, source);
+        else {
+          assert.doesNotMatch(text, /\p{Script=Han}/u);
+          assert.ok(text.includes(locale === 'ru' ? russian : english), text);
+        }
+      }
+      assert.ok(t('备份校验失败：config/设置.toml').includes('config/设置.toml'));
+    }
+  } finally { setLocale('zh-CN'); }
+});
+
+test('voice options translate all names, languages and categories', async () => {
+  const { voices } = await import('../web/tts-voices.js');
+  try {
+    for (const locale of ['ru','en']) {
+      setLocale(locale);
+      for (const voice of voices) {
+        assert.doesNotMatch(t(voice.name), /\p{Script=Han}/u);
+        for (const field of [voice.category, voice.language]) {
+          for (const item of field.split(/[,、]/)) assert.doesNotMatch(t(item.trim()), /\p{Script=Han}/u);
+        }
+      }
+    }
+  } finally { setLocale('zh-CN'); }
+});
+
+test('startup, servo and IMU messages render on the checklist and in the header', async () => {
+  const { startupStageCopy } = await import('../web/startup-status.js');
+  const start = '主程序还在启动，只能关电源';
+  const checks = '还差主程序模式、舵机零位、IMU 方向：标定模式，等待总线设备响应';
+  const raw = 'bus transaction failed: torque readback at register 40: bus transaction failed: Feetech Sync Read timeout; missing IDs [10, 21]; rx_bytes=0';
+  const messages = [
+    start, checks, checks + '（phase=waiting_for_bus）：' + raw,
+    '第 2/4 步（舵机总线和 IMU）：' + raw + '　原文：' + raw,
+    '标定模式，等待 IMU 数据（来源：bno08x）（phase=waiting_for_imu）',
+    '主程序说 15 颗还没标：左髋转向、左髋横滚、左髋俯仰、左膝…',
+    '还有 15 颗没在一键中位校过：左髋转向、左髋横滚、左髋俯仰、左膝、左踝、脖子…',
+    '左髋转向、头俯仰、右髋转向 读数没更新',
+    '15 颗都是 −1（舵机页没改过方向，沿用主程序文件里的）',
+    '总线 IMU 协议与安装方向标定不匹配：去 IMU 页重新标定，并交给主程序验证',
+    '确定标成已完成？主程序说标定没做完：标成已完成鸭子也站不起来',
+    '确定跳过？主程序没确认 IMU 方向：跳过了鸭子也站不起来',
+    '确定跳过？只用网页的话急停是空格 / 顶上红按钮，以后配了手柄要再测',
+    '按了 8 秒还没确认卸力，只能关电源',
+    '读不到舵机电压：舵机没电（没接电池？）或者主程序没在跑',
+    '检查 IMU 模块的接线', '主程序在线', '去看日志页', '舵机页没开着总线',
+    '苹果手机、Mac 用这个', 'Windows 电脑用这个：开着代理也能打开',
+  ];
+  const state = { posture: 'starting', start_wait: { text: '等待总线设备响应' } };
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const source of messages) assert.doesNotMatch(t(source), /\p{Script=Han}/u, source);
+    assert.equal(startupStageCopy(state).h, t('等待总线设备响应'));
+    assert.match(t(messages[2]), /phase=waiting_for_bus/);
+    assert.match(t(messages[2]), /\[10, 21\].*rx_bytes=0/);
+    assert.ok(t(messages[3]).endsWith(raw));
+    assert.ok(t(messages[5]).endsWith('…'));
+    assert.ok(t('等待 IMU 数据（来源：设置）').includes('设置'));
+    assert.ok(t('删除「设置」？').includes('设置'));
+  }
+  setLocale('ru');
+  assert.equal(t(start), 'Основная программа ещё запускается. Пока можно только отключить питание.');
+  assert.match(t(checks), /Режим основной программы.*Нулевые положения приводов.*Ориентация IMU.*Ожидание ответа устройств на шине/);
+  setLocale('zh-CN');
+  for (const source of messages) assert.equal(t(source), source);
+  assert.equal(startupStageCopy(state).h, state.start_wait.text);
+});
+
+test('stock model labels show rounds once and leave user text intact', async () => {
+  const { modelLabel } = await import('../web/i18n/model-label.js');
+  const walk = '行走＋倒地联合 9600 轮';
+  const kick = '左脚踢球 10000 轮 · 无缩放滤波';
+  const reason = '读不到这只鸭子有哪些技能（robot.policies 只在运动模式下问）';
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const text of [modelLabel(walk), modelLabel(kick, 10000), t(reason)]) {
+      assert.doesNotMatch(text, /\p{Script=Han}/u);
+    }
+    assert.equal(modelLabel(walk, 9600), modelLabel(walk));
+    assert.equal(modelLabel(kick, 10000).match(/10000/g)?.length, 1);
+    assert.equal(modelLabel('设置'), '设置');
+    assert.equal(modelLabel('行走＋倒地联合 custom'), '行走＋倒地联合 custom');
+    assert.match(t(reason), /robot\.policies/);
+  }
+  setLocale('zh-CN');
+  assert.equal(t(reason), reason);
+  assert.equal(modelLabel(walk), '行走＋倒地联合 · 9600 轮');
+});
+
+test('headset pairing errors preserve the idle requirement and command name', () => {
+  const reason = '请先停止动作并卸力，再搜索或配对语音蓝牙';
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    assert.doesNotMatch(t(reason), /\p{Script=Han}/u);
+    assert.match(t(reason), locale === 'ru' ? /снимите усилие/ : /release servo torque/);
+    assert.match(t('系统缺少蓝牙命令 bluetoothctl'), /bluetoothctl/);
+  }
+  setLocale('zh-CN');
+  assert.equal(t(reason), reason);
+});
+
+test('command logs localize the action, result and client while preserving network names', () => {
+  const events = [
+    '→ 扫 WiFi', '← 扫 WiFi 成功 · 3017 ms',
+    '→ 关热点（手机 10.42.0.202）', '← 开热点 成功 · 3010 ms',
+    '→ 忘掉密码不对的 WiFi「GUS」（电脑 10.42.0.3）',
+    '← 连 WiFi「GUS」 没成功：密码不对 · 26844 ms',
+    '导出诊断包（手机 10.42.0.202）',
+    '页面 30 秒没消息且连接未确认，当作断了（手机 10.42.0.202）',
+    '← 扫 WiFi 成功 · 47 ms · 没人在看了，停止订阅',
+  ];
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const event of events) assert.doesNotMatch(t(event), /\p{Script=Han}/u);
+    assert.ok(t(events[5]).includes(t('密码不对')));
+    assert.match(t(events[5]), /GUS.*26844/);
+    assert.match(t(events[2]), /10\.42\.0\.202/);
+    for (const ssid of ['设置', '测试（手机 1）', 'a$&{1}']) {
+      assert.ok(t(`→ 连 WiFi「${ssid}」（手机 10.42.0.202）`).includes(ssid));
+    }
+  }
+  setLocale('zh-CN');
+  for (const event of events) assert.equal(t(event), event);
+});
+
+test('AI, motion and Bluetooth errors include localized reasons', () => {
+  const errors = ['API Key 无效或尚未开通', '尚未实际站稳：HOME 未就绪',
+    'IMU读数不再更新，转圈已停止', '语音蓝牙操作未完成：蓝牙设备地址不正确',
+    '安装组件出错：安装包校验没通过', '连接已更改，请重新读取设置'];
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const message of errors) assert.doesNotMatch(t(message), /\p{Script=Han}/u);
+  }
+  setLocale('zh-CN');
+  for (const message of errors) assert.equal(t(message), message);
 });

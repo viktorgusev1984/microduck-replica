@@ -143,7 +143,7 @@ function Row({ r, open, selected, onSelect, op, follow, setHint, motion }) {
   const last = useRef(0), release = useRef(null);
   const send = (v, force) => {
     if (!open) return;
-    if (r.torque !== 1) { setHint(tr`${r.id} ${r.cn} 扭矩没开：拖滑块舵机不会动（先打开它的「保持」）`); return; }
+    if (r.torque !== 1) { setHint(tr`${r.id} ${tr(r.cn)} 扭矩没开：拖滑块舵机不会动（先打开它的「保持」）`); return; }
     const now = performance.now();
     if (!force && now - last.current < 50) return;   // 每 50 ms 最多发一次
     last.current = now;
@@ -156,7 +156,7 @@ function Row({ r, open, selected, onSelect, op, follow, setHint, motion }) {
     const text = typed;
     setTyped(null);
     if (text == null || text.trim() === '' || !isFinite(+text) || !open) return;
-    if (r.torque !== 1) { setHint(tr`${r.id} ${r.cn} 扭矩没开：输了数舵机也不会动（先打开它的「保持」）`); return; }
+    if (r.torque !== 1) { setHint(tr`${r.id} ${tr(r.cn)} 扭矩没开：输了数舵机也不会动（先打开它的「保持」）`); return; }
     const pos = Math.max(0, Math.min(4095, Math.round(+text)));
     const seconds = motion?.seconds ?? 2;
     setDrag(pos); clearTimeout(release.current); release.current = setTimeout(() => setDrag(null), seconds * 1000 + 600);
@@ -166,9 +166,9 @@ function Row({ r, open, selected, onSelect, op, follow, setHint, motion }) {
   const nudge = (e, dir) => {
     stop(e);
     if (!open) return;
-    if (r.torque !== 1) { setHint(tr`${r.id} ${r.cn} 扭矩没开：点了舵机也不会动（先打开它的「保持」）`); return; }
+    if (r.torque !== 1) { setHint(tr`${r.id} ${tr(r.cn)} 扭矩没开：点了舵机也不会动（先打开它的「保持」）`); return; }
     if (!r.fresh || !Number.isInteger(r.raw)) {
-      setHint(tr`${r.id} ${r.cn} 正在等待当前位置回读，请稍后再微调`);
+      setHint(tr`${r.id} ${tr(r.cn)} 正在等待当前位置回读，请稍后再微调`);
       return;
     }
     const steps = Math.max(1, Math.round((motion?.nudge ?? 1) * 4096 / 360));
@@ -188,15 +188,15 @@ function Row({ r, open, selected, onSelect, op, follow, setHint, motion }) {
     <span class=${'sv-id ' + r.group}>${r.id}</span>
     <span class="sv-name" title=${r.en}>${tr(r.cn)}</span>
     <input class="sv-slider" type="range" min="0" max="4095" step="1" value=${val} disabled=${!open}
-      aria-label=${tr`${r.cn} 目标位置`} onClick=${stop} onInput=${onInput} onChange=${onDone} />
+      aria-label=${tr`${tr(r.cn)} 目标位置`} onClick=${stop} onInput=${onInput} onChange=${onDone} />
     <span class="sv-numbox" onClick=${stop}>
-      <button class="sv-nudge" type="button" disabled=${!open} aria-label=${tr`${r.cn} 读数减 ${motion?.nudge ?? 1}°`}
+      <button class="sv-nudge" type="button" disabled=${!open} aria-label=${tr`${tr(r.cn)} 读数减 ${motion?.nudge ?? 1}°`}
         title=${tr`读数减 ${motion?.nudge ?? 1}°（顶上「每点」改）`} onClick=${(e) => nudge(e, -1)}>−</button>
       <input class="num r sv-num" type="number" inputmode="numeric" min="0" max="4095" step="1" disabled=${!open}
-        value=${typed ?? drag ?? r.raw ?? ''} aria-label=${tr`${r.cn} 目标位置，0 到 4095`} title="输 0–4095，回车转过去；Esc 取消"
+        value=${typed ?? drag ?? r.raw ?? ''} aria-label=${tr`${tr(r.cn)} 目标位置，0 到 4095`} title="输 0–4095，回车转过去；Esc 取消"
         onFocus=${(e) => { setTyped(String(drag ?? r.raw ?? '')); e.target.select(); }}
         onInput=${(e) => setTyped(e.target.value)} onKeyDown=${onKey} onBlur=${() => setTyped(null)} />
-      <button class="sv-nudge" type="button" disabled=${!open} aria-label=${tr`${r.cn} 读数加 ${motion?.nudge ?? 1}°`}
+      <button class="sv-nudge" type="button" disabled=${!open} aria-label=${tr`${tr(r.cn)} 读数加 ${motion?.nudge ?? 1}°`}
         title=${tr`读数加 ${motion?.nudge ?? 1}°（顶上「每点」改）`} onClick=${(e) => nudge(e, 1)}>+</button>
     </span>
     <span class="num r sv-deg">${r.deg == null ? '—' : sign(r.deg) + '°'}</span>
@@ -415,7 +415,7 @@ function Numbering({ open, op, rows, found, setFound, missing, setMissing }) {
       </select>
       <button class="btn-danger sv-write-id" disabled=${!open || from === '' || to === '' || from === to} onClick=${write}>写 ID</button>
     </div>` : null}
-    ${note ? html`<span></span><p class="sv-out sv-number-note">${note}</p>` : null}
+    ${note ? html`<span></span><p class="sv-out sv-number-note">${tr(note)}</p>` : null}
   </section>`;
 }
 
@@ -482,7 +482,7 @@ function Tools({ open, op, selected, onSelect, sv, dirs }) {
 }
 
 function ToolOut({ out }) {
-  if (out.op === 'note') return html`<p class="sv-small">${out.text}</p>`;
+  if (out.op === 'note') return html`<p class="sv-small">${tr(out.text)}</p>`;
   if (out.op === 'timing') return html`<p class="sv-out num">时序：${out.n} 次 × ${out.ids} 颗 · 最快 ${out.min_ms} ms · 平均 ${out.avg_ms} ms · p99 ${out.p99_ms} ms · 最慢 ${out.max_ms} ms · 漏读 ${out.fails}</p>`;
   if (out.op === 'scan' || out.op === 'scan_all') return html`<p class="sv-out">在线 ${out.found.length} 颗：${out.found.join('、') || tr('无')}${out.lost?.length ? tr`；不在线：${out.lost.join('、')}` : ''}</p>`;
   if (out.op === 'set_id') return html`<p class="sv-out">${out.ok ? tr('改好了，新 ID ping 得通') : tr('新 ID ping 不通')}</p>`;
@@ -644,10 +644,10 @@ export function ServoPage({ sv, link, leaveGuards }) {
           main=${null} />
       </div>
     </header>
-    ${msg || sv?.error ? html`<div class="banner bad" role="alert"><b>${msg || tr('打不开舵机总线')}</b><span class="more">${tr(msg ? '' : sv?.error || '')}</span>
+    ${msg || sv?.error ? html`<div class="banner bad" role="alert"><b>${tr(msg) || tr('打不开舵机总线')}</b><span class="more">${tr(msg ? '' : sv?.error || '')}</span>
       <a href="#" onClick=${(e) => { e.preventDefault(); setMsg(null); }}>知道了</a></div>` : null}
     ${sv?.marker_error ? html`<div class="banner warn" role="status"><b>会话标记没写进去</b>
-      <span class="more">${sv.marker_error}</span></div>` : null}
+      <span class="more">${tr(sv.marker_error)}</span></div>` : null}
     ${hint ? html`<div class="banner warn" role="status"><span>${tr(hint)}</span></div>` : null}
     <div class="sv-main">
       <div class="sv-left">

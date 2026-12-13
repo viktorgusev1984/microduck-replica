@@ -32,45 +32,151 @@ try {
   const errors=[], commands=[];
   page.on('pageerror',error=>errors.push(String(error)));
   page.on('websocket',socket=>socket.on('framesent',({payload})=>{try{const message=JSON.parse(payload);if(message.t==='cmd')commands.push(message);}catch{}}));
+  // The simulator normally starts successfully. Also exercise the live
+  // startup diagnostics and unavailable skills shown while waiting for the bus.
+  await page.addInitScript(() => {
+    // The local simulator may block battery.op while the update guard is active.
+    // Supply the same preset labels and IDs that battery_svc returns on the board.
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (payload) {
+      const request = typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload);
+      if (request?.name !== 'battery.op' || request.args?.op !== 'get') return send.call(this, payload);
+      const defaults = { preset: '2s_liion', warn_pct: 30, red_pct: 15, load_floor_v: 6.9, cal_offset_v: 0 };
+      const data = { settings: defaults, defaults, presets: { '2s_liion': '2S 锂电（NP-F550 等）', bench: '台架电源（不算电量）' } };
+      const result = JSON.stringify({ t: 'result', id: request.id, ok: true, data });
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: result })));
+    };
+    if (location.hash || location.search) return;
+    function withStartupDiagnostics(event) {
+      const msg = JSON.parse(event.data);
+      if (msg.t === 'state' && window.simulateBusWait) {
+        Object.assign(msg, {
+          mode: 'commissioning', posture: 'starting', start_wait: { text: '等待总线设备响应' },
+          estop: { state: 'unavailable', why: '主程序还在启动，只能关电源' },
+          control_features: {}, battery: {},
+        });
+      } else if (msg.t !== 'tune' && msg.t !== 'pad') return;
+      if (msg.t === 'tune') {
+        msg.ready = true;
+        msg.run = {
+          phase: { kind: 'warn', word: '等待总线设备响应' },
+          net: { walk_model: '行走＋倒地联合 9600 轮' },
+          infer_note: '推理耗时：主程序不报，看超时拍数',
+          startup: { known: true, rows: [
+            { name: '配置和控制线程', at_s: 32.3, detail: '配置读取、实例锁、IPC socket、控制线程已启动' },
+            { name: '舵机总线和 IMU' }, { name: '加载模型' }, { name: '第一个控制周期' },
+          ] },
+        };
+        msg.models = { slots: [{ label: '左脚踢', name: '左脚踢球 10000 轮 · 无缩放滤波', rounds: 10000, buttons: ['十字下'] }] };
+      }
+      if (msg.t === 'pad' && msg.motion) {
+        msg.motion.skills = [];
+        msg.motion.skills_why = '读不到这只鸭子有哪些技能（robot.policies 只在运动模式下问）';
+      }
+      Object.defineProperty(event, 'data', { value: JSON.stringify(msg) });
+    }
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('message', withStartupDiagnostics);
+      }
+    };
+  });
   await page.goto(base+'/');
   await page.waitForFunction(()=>document.querySelector('.topbar .meta')?.textContent.includes('Режим движения'),{timeout:20000});
   assert.equal(await page.locator('html').getAttribute('lang'),'ru');
   assert.equal(await page.locator('.duckid .name').innerText(),'设置','user-chosen device names must not be translated');
   assert.ok((await page.locator('body').innerText()).includes('Первоначальная настройка'));
+  assert.equal(await page.locator('.language-picker').count(),0);
+  await page.waitForSelector('.pd-pose b');
+  const checkLabels = async (selector) => {
+    const untranslated = await page.locator(selector).evaluateAll(nodes => nodes.flatMap(node =>
+      [node.textContent, node.getAttribute('aria-label'), node.getAttribute('title')]
+        .filter(value => value && /\p{Script=Han}/u.test(value))));
+    assert.deepEqual(untranslated, [], selector);
+  };
+  await checkLabels('.onb-text, .pd-pose b, .pd-key-note, .pd-why, .pd-svgbox [data-role]');
+  await page.locator('.pd-small-p').filter({ hasText: 'robot.policies' }).first().waitFor({ state: 'attached' });
+  await page.waitForSelector('.tn-run .steps');
+  await checkLabels('.tn-run, .tune .tbl, .pd-acts .pd-small-p');
+  assert.match(await page.locator('.tn-run').innerText(), /32,3 с после включения/);
+  assert.equal((await page.locator('#tune-block').innerText()).match(/10000/g)?.length, 1);
   const before=commands.length;
   await page.locator('.topbar button.estop').click();
   await page.waitForTimeout(300);
   assert.ok(commands.slice(before).some(command=>command.name==='relax'&&JSON.stringify(command.args)==='{}'));
-  await page.locator('.language-picker select').selectOption('zh-CN');
+  // Long calibration messages used to push the torque button past the viewport.
+  await page.evaluate(() => { window.simulateBusWait = true; });
+  await page.waitForSelector('.topbar .estop.unavailable');
+  assert.match(await page.locator('.topbar .why').getAttribute('title'), /только отключить питание/);
+  assert.match(await page.locator('.topbar .meta').getAttribute('title'), /Ожидание ответа устройств на шине/);
+  for (const width of [1280, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const dimensions = await page.locator('.topbar').evaluate(bar => {
+      const stop = bar.querySelector('button.estop').getBoundingClientRect();
+      return { overflow: bar.scrollWidth - bar.clientWidth, right: stop.right, height: bar.offsetHeight };
+    });
+    assert.ok(dimensions.overflow <= 1 && dimensions.right <= width, JSON.stringify(dimensions));
+    assert.equal(dimensions.height, 56, 'keep the sticky toolbar at its original height');
+  }
+  await page.evaluate(() => { window.simulateBusWait = false; });
+  await page.locator('.nav a[href="#/settings"]').click();
+  const maintenanceError = '维护操作失败，请检查备份格式或服务日志';
+  await page.route('**/api/maintenance', route => route.fulfill({
+    status: 500, json: { ok: false, error: maintenanceError },
+  }));
+  async function checkPowerSettings(battery, bench, error) {
+    const choices = page.locator('.bset .radio label');
+    await choices.first().waitFor();
+    assert.deepEqual((await choices.allTextContents()).map(s => s.trim()), [battery, bench]);
+    assert.deepEqual(await choices.locator('input').evaluateAll(nodes => nodes.map(n => n.value)), ['2s_liion', 'bench']);
+    assert.ok((await page.locator('.bset .now').innerText()).includes(battery));
+    const maintenance = page.locator('[data-maintenance]');
+    await maintenance.getByRole('button', { name: /^(Скачать резервную копию|导出备份|Export backup)$/ }).click();
+    assert.equal(await maintenance.getByRole('alert').innerText(), error);
+  }
+  await checkPowerSettings('Литий-ионный аккумулятор 2S (NP-F550 и аналоги)', 'Лабораторный блок питания (без оценки заряда)',
+    'Не удалось выполнить обслуживание. Проверьте формат резервной копии или журнал службы.');
+  await page.getByRole('combobox',{name:'Язык интерфейса'}).selectOption('zh-CN');
   await page.waitForURL(/lang=zh-CN/);
+  assert.equal(new URL(page.url()).hash,'#/settings');
   await page.waitForFunction(()=>document.documentElement.lang==='zh-CN'&&document.querySelector('.topbar button.estop:not(:disabled)'));
   assert.equal(await page.evaluate(()=>localStorage.getItem('microduck.locale')),'zh-CN');
+  await checkPowerSettings('2S 锂电（NP-F550 等）', '台架电源（不算电量）', maintenanceError);
   assert.ok((await page.locator('.topbar').innerText()).includes('卸力'));
   const zhBefore=commands.length;
   await page.locator('.topbar button.estop').click();await page.waitForTimeout(300);
   assert.ok(commands.slice(zhBefore).some(command=>command.name==='relax'&&JSON.stringify(command.args)==='{}'));
-  await page.locator('.language-picker select').selectOption('en');
+  await page.getByRole('combobox',{name:'界面语言'}).selectOption('en');
   await page.waitForURL(/lang=en/);
   await page.waitForFunction(()=>document.documentElement.lang==='en'&&document.querySelector('.topbar button.estop:not(:disabled)'));
   assert.equal(await page.evaluate(()=>localStorage.getItem('microduck.locale')),'en');
+  await checkPowerSettings('2S Li-ion battery (NP-F550 or similar)', 'Bench power supply (no charge estimate)',
+    'Maintenance failed. Check the backup format or the service log.');
+  await page.unroute('**/api/maintenance');
   assert.equal(await page.locator('.duckid .name').innerText(),'设置');
   assert.match(await page.locator('.topbar button.estop').innerText(),/Release torque|Torque released/);
   const enBefore=commands.length;
   await page.locator('.topbar button.estop').click();await page.waitForTimeout(300);
   assert.ok(commands.slice(enBefore).some(command=>command.name==='relax'&&JSON.stringify(command.args)==='{}'));
-  await page.locator('.language-picker select').selectOption('ru');
+  await page.getByRole('combobox',{name:'Interface language'}).selectOption('ru');
   await page.waitForURL(/lang=ru/);
   await page.waitForFunction(()=>document.documentElement.lang==='ru');
   for(const route of ['settings','actions','imu','servos','camera','tof','microphone','logs']) {
     await page.goto(`${base}/?lang=ru#/${route}`);
     await page.waitForFunction(()=>document.querySelector('.topbar .meta')?.textContent.includes('Режим движения'),{timeout:20000});
     assert.equal(await page.locator('html').getAttribute('lang'),'ru');
+    if(route==='servos') {
+      await page.waitForSelector('.sv-slider', {state:'attached'});
+      await checkLabels('.sv-slider, .sv-nudge');
+    }
   }
   await page.setViewportSize({width:390,height:844});
   for(const route of ['/','/more','/voice','/pad']) {
     await page.goto(`${base}/m.html#${route}`); // no query: persisted preference
     await page.waitForSelector('.m-tabs');
     assert.equal(await page.locator('html').getAttribute('lang'),'ru');
+    assert.equal(await page.locator('.language-picker').count(),0);
     assert.ok((await page.locator('.m-tabs').innerText()).includes('Обзор'));
     assert.ok(await page.locator('.m-estop').isVisible());
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),`mobile overflow on ${route}`);
@@ -90,6 +196,7 @@ try {
     assert.ok((await enPage.locator('body').innerText()).includes('Settings'));
   }
   // Persist English explicitly and verify it survives navigation without ?lang.
+  await enPage.goto(base+'/#/settings');
   await enPage.locator('.language-picker select').selectOption('ru');
   await enPage.waitForURL(/lang=ru/);
   await enPage.locator('.language-picker select').selectOption('en');
@@ -107,6 +214,24 @@ try {
     assert.deepEqual(await enPage.locator('.m-key').evaluateAll(buttons=>buttons.filter(button=>button.scrollHeight>button.clientHeight+1).map(button=>button.textContent.trim())),[],`English button text overflow on ${route}`);
   }
   if(process.env.I18N_SHOTS)await enPage.screenshot({path:path.join(process.env.I18N_SHOTS,'mobile-en.png')});
+  await enPage.goto(base+'/m.html#/more');
+  await enPage.locator('a[href="/#/settings"]').click();
+  await enPage.waitForSelector('.language-settings select');
+  assert.equal(await enPage.locator('.language-picker').count(),1);
+  await enPage.waitForFunction(()=>document.querySelector('.topbar .meta')?.textContent.includes('Motion'));
+  const dimensions = await enPage.evaluate(()=>({
+    viewport: innerWidth, content: document.documentElement.scrollWidth,
+    cropped: [...document.querySelectorAll('.tabbar a, .language-picker select')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.textContent),
+  }));
+  assert.ok(dimensions.content<=dimensions.viewport+1, JSON.stringify(dimensions));
+  assert.deepEqual(dimensions.cropped,[]);
+  // Language choice must also be available before authentication.
+  await enPage.route('**/api/session',route=>route.fulfill({status:401,json:{ok:false}}));
+  for(const path of ['/m.html','/']) {
+    await enPage.goto(base+path);
+    await enPage.waitForSelector('form .language-picker select');
+    assert.equal(await enPage.locator('.language-picker').count(),1);
+  }
   await english.close();
   assert.deepEqual(errors,[]);
   console.log('Passed: RU/EN/ZH switching, English detection, persistence, real rendering, mobile layout, user names and unchanged emergency-stop commands.');
