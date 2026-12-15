@@ -310,3 +310,102 @@ test('AI, motion and Bluetooth errors include localized reasons', () => {
   setLocale('zh-CN');
   for (const message of errors) assert.equal(t(message), message);
 });
+
+test('IMU calibration localizes chip axes, offsets, notes and confirmation without changing measurements', () => {
+  const axes = '芯片 x 朝下，芯片 y 朝左，芯片 z 朝前';
+  const reverse = '芯片 x 朝上，芯片 y 朝右，芯片 z 朝后';
+  const confirm = offset => `粗校算出来：${axes}${offset}。对照模块实际怎么装的，对得上再写（做反了主程序验不出左右）`;
+  const note = '粗校：只用了静止和前倾，左右没验；托着做的，站姿补偿不准。能站以后再站着精校一次';
+  const skew = `新方向离最近的标准装法（${axes}）也差 23°：模块是斜着装的？`;
+  for (const [locale, normal, inverted] of [
+    ['ru', 'оси чипа: X — вниз, Y — влево, Z — вперёд', 'оси чипа: X — вверх, Y — вправо, Z — назад'],
+    ['en', 'chip axes: X down, Y left, Z forward', 'chip axes: X up, Y right, Z backward'],
+  ]) {
+    setLocale(locale);
+    assert.equal(t(axes), normal);
+    assert.equal(t(reverse), inverted);
+    for (const text of [confirm(''), confirm('（再偏 2°）'), skew]) {
+      assert.ok(t(text).includes(normal));
+      assert.doesNotMatch(t(text), /\p{Script=Han}/u);
+    }
+    assert.doesNotMatch(t(note), /\p{Script=Han}/u);
+    assert.doesNotMatch(t(confirm('')), /°/);
+    assert.match(t(confirm('（再偏 2°）')), /2°/);
+    assert.match(t(skew), /23°/);
+    assert.match(t`（再偏 ${'1.9'}°）`, /1\.9°/);
+  }
+  setLocale('zh-CN');
+  for (const text of [axes, reverse, confirm('（再偏 2°）'), note, skew]) assert.equal(t(text), text);
+});
+
+test('commit checklist translates step status, joint directions and IMU module labels', () => {
+  const servo = '你标了第 1 步已完成：沿用主程序里每颗舵机原有的中位（方向照舵机页的写）';
+  const directions = '舵机页改过方向的会写进去：左膝 → +1、右膝 → −1；其余沿用主程序文件里的';
+  const imu = 'IMU 页校过了（总线小板（ID 200）），写的时候用这份新方向';
+  const preset = '你跳过了第 2 步：IMU 按默认装法写（总线小板（ID 200）：官方装法）。装得不一样的，站起来会往一边倒——写完以后在 IMU 页站着校一次，再写一次主程序';
+  const messages = [servo, servo.replace('你标了第 1 步已完成', '你跳过了第 1 步'), directions, imu, preset,
+    '你标了第 2 步已完成，但没法按默认装法写：主程序还没报用的是哪颗 IMU',
+    '要写成 +1 的有 左膝、右膝：核对一下方向对不对（舵机页没改过方向，沿用主程序文件里的）',
+    '主程序里的 IMU 方向已经确认过（LSM6DSV16X（I²C））', 'IMU 方向是导入的（BNO085（I²C）），写的时候用这份'];
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const message of messages) assert.doesNotMatch(t(message), /\p{Script=Han}/u, message);
+    assert.ok(t(servo).startsWith(t('你标了第 1 步已完成')));
+    assert.ok(t(directions).includes(t('左膝') + ' → +1, ' + t('右膝') + ' → −1'));
+    for (const message of [imu, preset]) assert.ok(t(message).includes(t('总线小板（ID 200）')));
+  }
+  setLocale('zh-CN');
+  for (const message of messages) assert.equal(t(message), message);
+});
+
+test('motion prompts translate the reported posture and use the actual button labels', () => {
+  const hint = '现在软着：先站起来、点「开始走」';
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const label of ['软着', '站起来', '开始走']) assert.ok(t(hint).includes(t(label)));
+    for (const posture of ['软着', '坐着', '站着（保持）', '在站起来']) {
+      assert.ok(t(`现在${posture}，坐不了`).includes(t(posture)));
+      assert.ok(t(`读不出它现在的姿势（${posture}）`).includes(t(posture)));
+    }
+  }
+  setLocale('zh-CN');
+  assert.equal(t(hint), hint);
+});
+
+test('Wii Remote legend localizes movement, Start and emergency stop', () => {
+  const start = () => [t('站起来'), t('开始走')].join(' / ');
+  const previous = getLocale();
+  try {
+    for (const [locale, label] of [
+      ['ru', 'Встать / Начать ходьбу'],
+      ['en', 'Stand up / Start walking'],
+      ['zh-CN', '站起来 / 开始走'],
+    ]) {
+      setLocale(locale);
+      assert.equal(start(), label);
+      for (const key of ['走路', '转弯', '卸力（急停）']) {
+        assert.equal(t(key) === key, locale === 'zh-CN', key);
+      }
+    }
+  } finally {
+    setLocale(previous);
+  }
+});
+
+test('gamepad mapping messages translate status and control names', () => {
+  const ended = '映射会话已结束；所有按键松开、摇杆回中后恢复控制';
+  const required = '先完成必需项：Select／返回、左摇杆上下';
+  const messages = [ended, required, '映射已保存；松开所有键、摇杆回中后恢复控制',
+    '已恢复默认映射，请松开所有键并让摇杆回中', '已取消，保留原映射；松开所有键并让摇杆回中',
+    '手柄动作输出已暂停；先松开所有按键，摇杆回中', '十字上 已识别，可继续选择下一项',
+    '这个输入已用于 A（下），请先重录或清除原绑定'];
+  for (const locale of ['ru', 'en']) {
+    setLocale(locale);
+    for (const message of messages) assert.doesNotMatch(t(message), /\p{Script=Han}/u, message);
+    assert.ok(t(required).includes(t('Select／返回') + ', ' + t('左摇杆上下')));
+    assert.ok(t(messages[6]).includes(t('十字上')));
+    assert.ok(t(messages[7]).includes(t('A（下）')));
+  }
+  setLocale('zh-CN');
+  for (const message of messages) assert.equal(t(message), message);
+});

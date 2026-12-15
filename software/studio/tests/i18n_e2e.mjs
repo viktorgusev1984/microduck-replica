@@ -37,19 +37,47 @@ try {
   await page.addInitScript(() => {
     // The local simulator may block battery.op while the update guard is active.
     // Supply the same preset labels and IDs that battery_svc returns on the board.
+    const mapping = {available:true, output_blocked:true, device:{name:'设置'},
+      message:'映射会话已结束；所有按键松开、摇杆回中后恢复控制'};
     const send = WebSocket.prototype.send;
     WebSocket.prototype.send = function (payload) {
       const request = typeof payload === 'string' && payload.startsWith('{') && JSON.parse(payload);
+      if (location.hash === '#/pad' && request?.name === 'pad.op' && request.args?.op === 'mapping') {
+        const data = JSON.stringify({t:'result', id:request.id, ok:true, data:mapping});
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {data})));
+        return;
+      }
+      // Keep servo commands inside this browser fixture, including when the
+      // host cannot start a simulated bus during an update.
+      if (location.hash === '#/servos' && request?.name === 'servo.op') {
+        const {op, name, file} = request.args;
+        const poses = JSON.parse(sessionStorage.getItem('testPoses') || '[]');
+        if (op === 'save_pose') {
+          poses.push({name, file:'pose-' + poses.length + '.json'});
+          sessionStorage.setItem('testPoses', JSON.stringify(poses));
+        }
+        if (op === 'go_pose') window.lastPoseFile = file;
+        const data = JSON.stringify({t:'result', id:request.id, ok:true, data:{poses}});
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {data})));
+        return;
+      }
       if (request?.name !== 'battery.op' || request.args?.op !== 'get') return send.call(this, payload);
       const defaults = { preset: '2s_liion', warn_pct: 30, red_pct: 15, load_floor_v: 6.9, cal_offset_v: 0 };
       const data = { settings: defaults, defaults, presets: { '2s_liion': '2S 锂电（NP-F550 等）', bench: '台架电源（不算电量）' } };
       const result = JSON.stringify({ t: 'result', id: request.id, ok: true, data });
       queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: result })));
     };
-    if (location.hash || location.search) return;
     function withStartupDiagnostics(event) {
       const msg = JSON.parse(event.data);
-      if (msg.t === 'state' && window.simulateBusWait) {
+      if (location.hash === '#/pad' && msg.t === 'pad') {
+        msg.mapping = mapping;
+      } else if (location.hash === '#/servos') {
+        if (msg.t !== 'servo') return;
+        msg.state = 'open';
+        msg.gains = {kp:5, kd:0, limit:1000, source:'主程序默认',
+          detail:'读不到走路模型（没找到 robotd.toml）：P 按主程序的默认 5，D0、限力 1000'};
+      } else if (location.hash || location.search) return;
+      else if (msg.t === 'state' && window.simulateBusWait) {
         Object.assign(msg, {
           mode: 'commissioning', posture: 'starting', start_wait: { text: '等待总线设备响应' },
           estop: { state: 'unavailable', why: '主程序还在启动，只能关电源' },
@@ -162,13 +190,50 @@ try {
   await page.getByRole('combobox',{name:'Interface language'}).selectOption('ru');
   await page.waitForURL(/lang=ru/);
   await page.waitForFunction(()=>document.documentElement.lang==='ru');
-  for(const route of ['settings','actions','imu','servos','camera','tof','microphone','logs']) {
+  for(const route of ['settings','actions','imu','pad','servos','camera','tof','microphone','logs']) {
     await page.goto(`${base}/?lang=ru#/${route}`);
     await page.waitForFunction(()=>document.querySelector('.topbar .meta')?.textContent.includes('Режим движения'),{timeout:20000});
     assert.equal(await page.locator('html').getAttribute('lang'),'ru');
+    if(route==='pad') {
+      await page.locator('[data-map-open]').click();
+      await page.waitForSelector('[data-map-message]');
+      assert.equal(await page.locator('[data-map-message]').innerText(),
+        'Настройка геймпада завершена. Чтобы вернуть управление, отпустите все кнопки и верните стики в центр.');
+      await checkLabels('[data-map-blocked], [data-map-message]');
+      assert.equal(await page.locator('[data-map-profile] b').innerText(), '设置');
+      assert.ok(await page.locator('[data-map-begin]').isDisabled());
+    }
     if(route==='servos') {
       await page.waitForSelector('.sv-slider', {state:'attached'});
-      await checkLabels('.sv-slider, .sv-nudge');
+      await page.waitForSelector('.sv-gains');
+      await checkLabels('.sv-slider, .sv-nudge, .sv-toolbar button, .sv-gains');
+      assert.match(await page.locator('.sv-gains').innerText(), /Ограничение усилия 1000 \(как в основной программе · Настройки по умолчанию\)/);
+      const shortcut = name => page.locator('.sv-toolbar').getByRole('button', { name, exact: true });
+      const more = page.locator('.sv-more-area');
+      const curl = shortcut('Свернуться');
+      await curl.click();
+      await page.getByText('Поза «Свернуться» не найдена. Придайте утке нужную позу и сохраните её в разделе «Ещё» под именем «Свернуться».', {exact:true}).waitFor();
+      await more.locator('summary').first().click();
+      const save = async name => {
+        await more.getByPlaceholder('Название, например «Свернуться»').fill(name);
+        await more.getByRole('button', {name:'Сохранить текущие положения'}).click();
+        await more.getByRole('button', {name, exact:true}).waitFor();
+      };
+      const expectPose = async (label, file) => {
+        await page.evaluate(() => { window.lastPoseFile = null; });
+        await shortcut(label).click();
+        await page.waitForFunction(expected => window.lastPoseFile === expected, file, {timeout:3000});
+      };
+      await save('Моя 缩起来');
+      await expectPose('Свернуться', 'pose-0.json');
+      await save('Свернуться');
+      await expectPose('Свернуться', 'pose-1.json');
+      await save('Стойка');
+      await expectPose('Стойка', 'pose-2.json');
+      await page.goto(base+'/?lang=en#/servos');
+      await page.locator('.sv-more-area .sv-chip button').filter({hasText:'Свернуться'}).waitFor({state:'attached'});
+      await checkLabels('.sv-toolbar button, .sv-gains');
+      await expectPose('Curl up', 'pose-1.json');
     }
   }
   await page.setViewportSize({width:390,height:844});
